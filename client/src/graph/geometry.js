@@ -710,3 +710,134 @@ export const freeGridPoint = (graph, point, type) => {
     }
     return start;
 };
+
+/* ---------- Marquee hit testing ---------- */
+
+const rectsOverlap = (a, b) => a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <= b.y2 && a.y2 >= b.y1;
+const pointInRect = (p, r) => p.x >= r.x1 && p.x <= r.x2 && p.y >= r.y1 && p.y <= r.y2;
+const enclosesRect = (outer, inner) =>
+    outer.x1 <= inner.x1 && outer.x2 >= inner.x2 && outer.y1 <= inner.y1 && outer.y2 >= inner.y2;
+
+/** Whether segment a→b intersects axis-aligned rectangle r. */
+const segmentIntersectsRect = (a, b, r) => {
+    if (pointInRect(a, r) || pointInRect(b, r)) return true;
+    let t0 = 0;
+    let t1 = 1;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const checks = [[-dx, a.x - r.x1], [dx, r.x2 - a.x], [-dy, a.y - r.y1], [dy, r.y2 - a.y]];
+    for (const [p, q] of checks) {
+        if (Math.abs(p) < 1e-9) {
+            if (q < 0) return false;
+        } else {
+            const t = q / p;
+            if (p < 0) {
+                if (t > t1) return false;
+                if (t > t0) t0 = t;
+            } else {
+                if (t < t0) return false;
+                if (t < t1) t1 = t;
+            }
+        }
+    }
+    return t0 <= t1;
+};
+
+/**
+ * Returns every item on the sheet touched or enclosed by a marquee rectangle
+ * (`{ x1, y1, x2, y2 }` in world space, any corner order). Frames and
+ * expansions match only when enclosed or crossed along their borders, so
+ * dragging a box inside a large frame selects what is inside it without
+ * grabbing the frame itself.
+ *
+ * @param {Object} graph
+ * @param {{x1:number, y1:number, x2:number, y2:number}} rawRect
+ *
+ * @returns {Array<{kind: string, id: string}>}
+ */
+export const itemsInRect = (graph, rawRect) => {
+    const r = {
+        x1: Math.min(rawRect.x1, rawRect.x2),
+        y1: Math.min(rawRect.y1, rawRect.y2),
+        x2: Math.max(rawRect.x1, rawRect.x2),
+        y2: Math.max(rawRect.y1, rawRect.y2),
+    };
+    const hits = [];
+    const atomIds = new Set();
+
+    (graph.order.atoms || []).forEach(id => {
+        const atom = graph.atoms[id];
+        if (!atom) return;
+        const half = isCompactMark(atom.type) ? 14 : 42;
+        if (rectsOverlap({ x1: atom.x - half, y1: atom.y - half, x2: atom.x + half, y2: atom.y + half }, r)) {
+            hits.push({ kind: "atom", id });
+            atomIds.add(id);
+        }
+    });
+
+    (graph.order.frames || []).forEach(id => {
+        const f = graph.frames[id];
+        if (!f) return;
+        const tl = { x: f.x1, y: f.y1 };
+        const tr = { x: f.x2, y: f.y1 };
+        const br = { x: f.x2, y: f.y2 };
+        const bl = { x: f.x1, y: f.y2 };
+        if (enclosesRect(r, f)
+            || segmentIntersectsRect(tl, tr, r) || segmentIntersectsRect(tr, br, r)
+            || segmentIntersectsRect(br, bl, r) || segmentIntersectsRect(bl, tl, r)) {
+            hits.push({ kind: "frame", id });
+        }
+    });
+
+    (graph.order.expansions || []).forEach(id => {
+        const ex = graph.expansions[id];
+        if (!ex) return;
+        const up = ex.direction === "up";
+        const apex = { x: ex.apexX, y: up ? ex.y2 : ex.y1 };
+        const left = { x: ex.x1, y: up ? ex.y1 : ex.y2 };
+        const right = { x: ex.x2, y: up ? ex.y1 : ex.y2 };
+        if (enclosesRect(r, ex)
+            || segmentIntersectsRect(apex, left, r)
+            || segmentIntersectsRect(left, right, r)
+            || segmentIntersectsRect(right, apex, r)) {
+            hits.push({ kind: "expansion", id });
+        }
+    });
+
+    (graph.order.labels || []).forEach(id => {
+        const l = graph.labels[id];
+        if (!l) return;
+        const left = l.side !== "right";
+        const width = Math.max(24, (l.text || "label").length * 9 + 8);
+        const box = {
+            x1: left ? l.x - 7 - width : l.x - 6,
+            y1: l.y - 13,
+            x2: left ? l.x + 6 : l.x + 7 + width,
+            y2: l.y + 13,
+        };
+        if (rectsOverlap(box, r)) hits.push({ kind: "label", id });
+    });
+
+    (graph.order.edges || []).forEach(id => {
+        const edge = graph.edges[id];
+        if (!edge) return;
+        if (atomIds.has(edge.from.atom) && atomIds.has(edge.to.atom)) {
+            hits.push({ kind: "edge", id });
+            return;
+        }
+        const b = edgeBezier(graph, edge);
+        if (!b) return;
+        const SAMPLES = 12;
+        let prev = b.p0;
+        for (let i = 1; i <= SAMPLES; i++) {
+            const next = bezierPoint(b, i / SAMPLES);
+            if (segmentIntersectsRect(prev, next, r)) {
+                hits.push({ kind: "edge", id });
+                return;
+            }
+            prev = next;
+        }
+    });
+
+    return hits;
+};

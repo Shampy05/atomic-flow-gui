@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { v4 as uuidv4 } from "uuid";
 import {
-    edgeEndpoints, handleToWorld, nearestPort, snapAtom, snapMark, unavailablePorts,
-    worldToHandle, worldToPortHandle, STRAIGHT_TOLERANCE,
+    GRID, MARKER_STEP, MARK_STEP,
+    edgeEndpoints, handleToWorld, itemsInRect, nearestPort, snapAtom, snapMark, snapStep,
+    unavailablePorts, worldToHandle, worldToPortHandle, STRAIGHT_TOLERANCE,
 } from "../../graph/geometry";
 
 /** How close (screen px) a press must be to a port to start an edge. */
@@ -15,54 +16,118 @@ const PORT_SNAP = 22;
 const CLICK_SLOP = 3;
 
 /** Gestures that change the graph as they go, and end in one commit. */
-const COMMITTED = ["atom", "handle", "frameMove", "frameResize", "expansionMove", "expansionResize", "expansionApex", "label"];
+const COMMITTED = [
+    "atom", "frameMove", "frameResize", "expansionMove", "expansionResize",
+    "expansionApex", "label", "handle", "moveSelection",
+];
 
 /** Which corners each frame handle moves. */
 const CORNERS = { nw: ["x1", "y1"], ne: ["x2", "y1"], sw: ["x1", "y2"], se: ["x2", "y2"] };
 
 const place = (point, free) => (free ? point : snapMark(point));
 
+const hasItem = (sel, kind, id) => sel.some(item => item.kind === kind && item.id === id);
+
+const mergeUnique = (base, extra) => {
+    const seen = new Set(base.map(i => `${i.kind}:${i.id}`));
+    const out = [...base];
+    extra.forEach(item => {
+        const key = `${item.kind}:${item.id}`;
+        if (!seen.has(key)) {
+            seen.add(key);
+            out.push(item);
+        }
+    });
+    return out;
+};
+
+const toggleItem = (sel, kind, id) => (
+    hasItem(sel, kind, id)
+        ? sel.filter(item => !(item.kind === kind && item.id === id))
+        : [...sel, { kind, id }]
+);
+
+const buildMoveGesture = (g, sel, world, client, clickAction) => {
+    const ids = { atoms: [], frames: [], expansions: [], labels: [] };
+    sel.forEach(item => {
+        if (item.kind === "atom" && g.atoms[item.id]) ids.atoms.push(item.id);
+        else if (item.kind === "frame" && g.frames[item.id]) ids.frames.push(item.id);
+        else if (item.kind === "expansion" && (g.expansions || {})[item.id]) ids.expansions.push(item.id);
+        else if (item.kind === "label" && g.labels[item.id]) ids.labels.push(item.id);
+    });
+
+    let step = MARK_STEP;
+    let anchorStart = null;
+    const fullAtom = ids.atoms.find(id => snapStep(g.atoms[id].type) === GRID);
+    if (fullAtom) {
+        step = GRID;
+        anchorStart = { x: g.atoms[fullAtom].x, y: g.atoms[fullAtom].y };
+    } else if (ids.atoms.some(id => snapStep(g.atoms[id].type) === MARKER_STEP)) {
+        step = MARKER_STEP;
+        const halfId = ids.atoms.find(id => snapStep(g.atoms[id].type) === MARKER_STEP);
+        anchorStart = { x: g.atoms[halfId].x, y: g.atoms[halfId].y };
+    } else if (ids.atoms.length > 0) {
+        const a = g.atoms[ids.atoms[0]];
+        anchorStart = { x: a.x, y: a.y };
+    } else if (ids.frames.length > 0) {
+        const f = g.frames[ids.frames[0]];
+        anchorStart = { x: f.x1, y: f.y1 };
+    } else if (ids.expansions.length > 0) {
+        const ex = g.expansions[ids.expansions[0]];
+        anchorStart = { x: ex.x1, y: ex.y1 };
+    } else if (ids.labels.length > 0) {
+        const l = g.labels[ids.labels[0]];
+        anchorStart = { x: l.x, y: l.y };
+    }
+
+    return {
+        kind: "moveSelection",
+        ids,
+        start: world,
+        anchorStart,
+        step,
+        applied: { x: 0, y: 0 },
+        press: client,
+        moved: false,
+        clickAction,
+    };
+};
+
 /**
  * The sheet's pointer state machine. One gesture runs at a time, with the
  * pointer captured by the sheet's <svg> so it can't be lost mid-drag:
  *
- * - atom: press an atom's body, drag to move it. It snaps to the grid (an
- *   open end to half squares) unless Alt is held. A press without movement
- *   just selects.
- * - edge: press a free port, drag to another atom's free port. Releasing
- *   anywhere else cancels; nothing is left behind.
- * - handle: drag a tangent handle of the selected edge to bend that end.
- * - pan: drag empty sheet (or with the middle button) to move the view.
- * - frame: with the frame tool armed, drag anywhere to draw a frame. A
- *   selected frame moves by its border and resizes by its corner handles.
- * - label: press a label to select it, drag to move it.
- *
- * Frames and labels snap to quarter squares, atoms to grid points; Alt
- * places either freely.
- *
- * Drags dispatch `transient` updates and one `commit` on release, so each
- * gesture is a single undo step. Esc cancels a gesture in progress.
+ * - boxSelect: drag on empty sheet (including Mac 3-finger drag) to select
+ *   items in a rectangle; Shift adds to the current selection.
+ * - moveSelection: drag any selected item in a multi-selection to move all
+ *   selected atoms, frames, expansions and labels together.
+ * - atom / label / frameMove / expansionMove: single-item drag.
+ * - edge: press a free port, drag to another atom's free port.
+ * - handle / frameResize / expansionResize / expansionApex: drag editing handles.
+ * - pan: hold Space + drag, or middle-button drag, to move the view.
  *
  * @param {object} options
  * @param {object} options.svgRef - ref to the sheet's <svg>
  * @param {object} options.graph - the current graph
  * @param {function} options.dispatch - history dispatch
  * @param {number} options.zoom
- * @param {object|null} options.selection - { kind: 'atom'|'edge', id }
- * @param {function} options.onSelect - receives a selection or null
+ * @param {Array<{kind:string, id:string}>} options.selection
+ * @param {function} options.onSelect - receives the next selection array
  * @param {function} options.onEdgeDrawn - receives the id of a new edge
  * @param {function} options.panBy - moves the view by (dx, dy) world units
- * @param {string|null} options.tool - 'frame' or 'frameShaded' while the frame tool is armed
- * @param {function} options.onFrameDrawn - receives the id of a new frame
+ * @param {string|null} options.tool - armed draw tool, if any
+ * @param {function} options.onFrameDrawn - called when a frame/expansion finishes drawing
  *
- * @returns {{ handlers: object, drawing: object|null, marquee: object|null, toWorld: function }}
- * where marquee is the frame being drawn, { x1, y1, x2, y2 }
+ * @returns {{ handlers: object, drawing: object|null, marquee: object|null, panning: boolean, toWorld: function }}
  */
 const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, onEdgeDrawn, panBy, tool, onFrameDrawn }) => {
     const latest = useRef({});
     latest.current = { graph, zoom, selection, tool };
 
     const gesture = useRef(null);
+    const spaceRef = useRef(false);
+    const [spaceHeld, setSpaceHeld] = useState(false);
+    const [panningActive, setPanningActive] = useState(false);
     const [drawing, setDrawing] = useState(null);
     const [marquee, setMarquee] = useState(null);
 
@@ -87,29 +152,83 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
         gesture.current = null;
         setDrawing(null);
         setMarquee(null);
+        setPanningActive(false);
         if (!g) return;
+        if (cancelled && g.kind === "boxSelect") {
+            onSelect(g.base);
+            return;
+        }
         if (COMMITTED.includes(g.kind)) dispatch({ type: cancelled ? "cancel" : "commit" });
-    }, [dispatch]);
+    }, [dispatch, onSelect]);
 
-    // Esc cancels a gesture in progress.
+    // Spacebar arms panning; Esc cancels a gesture in progress.
     useEffect(() => {
-        const onKey = (e) => {
+        const onKeyDown = (e) => {
             if (e.key === "Escape" && gesture.current) {
                 e.stopPropagation();
                 endGesture(true);
+                return;
+            }
+            if (e.code === "Space" && !e.repeat) {
+                const t = e.target;
+                const interactive = t && t.closest && t.closest("button, a, input, select, textarea, [contenteditable]");
+                if (!interactive) {
+                    e.preventDefault();
+                    spaceRef.current = true;
+                    setSpaceHeld(true);
+                }
             }
         };
-        document.addEventListener("keydown", onKey, true);
-        return () => document.removeEventListener("keydown", onKey, true);
+        const onKeyUp = (e) => {
+            if (e.code === "Space") {
+                spaceRef.current = false;
+                setSpaceHeld(false);
+            }
+        };
+        const onBlur = () => {
+            spaceRef.current = false;
+            setSpaceHeld(false);
+        };
+        document.addEventListener("keydown", onKeyDown, true);
+        document.addEventListener("keyup", onKeyUp, true);
+        window.addEventListener("blur", onBlur);
+        return () => {
+            document.removeEventListener("keydown", onKeyDown, true);
+            document.removeEventListener("keyup", onKeyUp, true);
+            window.removeEventListener("blur", onBlur);
+        };
     }, [endGesture]);
+
+    const startItemInteraction = (e, g, sel, world, kind, id, startSingle) => {
+        const already = hasItem(sel, kind, id);
+        let activeSel = sel;
+        let clickAction = null;
+
+        if (already) {
+            clickAction = e.shiftKey ? toggleItem(sel, kind, id) : (sel.length > 1 ? [{ kind, id }] : null);
+        } else {
+            activeSel = e.shiftKey ? [...sel, { kind, id }] : [{ kind, id }];
+            onSelect(activeSel);
+        }
+
+        const hasMovable = activeSel.some(item => item.kind !== "edge");
+        if (activeSel.length > 1 && hasMovable) {
+            gesture.current = buildMoveGesture(g, activeSel, world, { x: e.clientX, y: e.clientY }, clickAction);
+            capture(e);
+            return;
+        }
+        if (kind === "edge") return;
+        startSingle(clickAction);
+    };
 
     const onPointerDown = (e) => {
         const { graph: g, zoom: z, selection: sel, tool: armed } = latest.current;
         if (gesture.current) return;
 
-        if (e.button === 1) {
+        if (e.button === 1 || (e.button === 0 && spaceRef.current)) {
             e.preventDefault();
             gesture.current = { kind: "pan", last: { x: e.clientX, y: e.clientY } };
+            setPanningActive(true);
             capture(e);
             return;
         }
@@ -125,37 +244,39 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
                 ? { kind: "expansionDraw", start, direction: armed === "expansionUp" ? "up" : "down" }
                 : { kind: "frameDraw", start, background: armed === "frameShaded" };
             setMarquee({ kind: armed, x1: start.x, y1: start.y, x2: start.x, y2: start.y });
-            onSelect(null);
+            onSelect([]);
             capture(e);
             return;
         }
 
-        // 1a. A corner handle of the selected frame.
+        const single = sel.length === 1 ? sel[0] : null;
+
+        // 1a. A corner handle of the single selected frame.
         const cornerEl = e.target.closest && e.target.closest("[data-frame-handle]");
-        if (cornerEl && sel && sel.kind === "frame" && g.frames[sel.id]) {
-            gesture.current = { kind: "frameResize", id: sel.id, corner: cornerEl.getAttribute("data-frame-handle") };
+        if (cornerEl && single && single.kind === "frame" && g.frames[single.id]) {
+            gesture.current = { kind: "frameResize", id: single.id, corner: cornerEl.getAttribute("data-frame-handle") };
             capture(e);
             return;
         }
 
-        // 1b. The apex or corner handle of the selected expansion.
+        // 1b. The apex or corner handle of the single selected expansion.
         const expApexEl = e.target.closest && e.target.closest("[data-expansion-apex]");
-        if (expApexEl && sel && sel.kind === "expansion" && (g.expansions || {})[sel.id]) {
-            gesture.current = { kind: "expansionApex", id: sel.id };
+        if (expApexEl && single && single.kind === "expansion" && (g.expansions || {})[single.id]) {
+            gesture.current = { kind: "expansionApex", id: single.id };
             capture(e);
             return;
         }
         const expCornerEl = e.target.closest && e.target.closest("[data-expansion-handle]");
-        if (expCornerEl && sel && sel.kind === "expansion" && (g.expansions || {})[sel.id]) {
-            gesture.current = { kind: "expansionResize", id: sel.id, corner: expCornerEl.getAttribute("data-expansion-handle") };
+        if (expCornerEl && single && single.kind === "expansion" && (g.expansions || {})[single.id]) {
+            gesture.current = { kind: "expansionResize", id: single.id, corner: expCornerEl.getAttribute("data-expansion-handle") };
             capture(e);
             return;
         }
 
-        // 1c. A tangent handle of the selected edge.
+        // 1c. A tangent handle of the single selected edge.
         const handleEl = e.target.closest && e.target.closest("[data-handle]");
-        if (handleEl && sel && sel.kind === "edge" && g.edges[sel.id]) {
-            gesture.current = { kind: "handle", id: sel.id, which: handleEl.getAttribute("data-handle") };
+        if (handleEl && single && single.kind === "edge" && g.edges[single.id]) {
+            gesture.current = { kind: "handle", id: single.id, which: handleEl.getAttribute("data-handle") };
             capture(e);
             return;
         }
@@ -167,88 +288,104 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
             const from = { atom: port.atom, port: port.port };
             gesture.current = { kind: "edge", from, origin: { x: port.x, y: port.y }, occupied };
             setDrawing({ from, origin: { x: port.x, y: port.y }, to: world, target: null });
-            onSelect(null);
+            onSelect([]);
             capture(e);
             return;
         }
 
-        // 3. An atom's body: select it and start a move.
+        // 3. An atom's body: select/toggle or move selection.
         const atomEl = e.target.closest && e.target.closest("[data-atom]");
         const atom = atomEl && g.atoms[atomEl.getAttribute("data-atom")];
         if (atom) {
-            gesture.current = {
-                kind: "atom",
-                id: atom.id,
-                grab: { x: world.x - atom.x, y: world.y - atom.y },
-                press: { x: e.clientX, y: e.clientY },
-                moved: false,
-            };
-            onSelect({ kind: "atom", id: atom.id });
-            capture(e);
+            startItemInteraction(e, g, sel, world, "atom", atom.id, (clickAction) => {
+                gesture.current = {
+                    kind: "atom",
+                    id: atom.id,
+                    grab: { x: world.x - atom.x, y: world.y - atom.y },
+                    press: { x: e.clientX, y: e.clientY },
+                    moved: false,
+                    clickAction,
+                };
+                capture(e);
+            });
             return;
         }
 
-        // 4a. A label: select it and start a move.
+        // 4a. A label.
         const labelEl = e.target.closest && e.target.closest("[data-label]");
         const label = labelEl && g.labels[labelEl.getAttribute("data-label")];
         if (label) {
-            gesture.current = {
-                kind: "label",
-                id: label.id,
-                grab: { x: world.x - label.x, y: world.y - label.y },
-                press: { x: e.clientX, y: e.clientY },
-                moved: false,
-            };
-            onSelect({ kind: "label", id: label.id });
-            capture(e);
+            startItemInteraction(e, g, sel, world, "label", label.id, (clickAction) => {
+                gesture.current = {
+                    kind: "label",
+                    id: label.id,
+                    grab: { x: world.x - label.x, y: world.y - label.y },
+                    press: { x: e.clientX, y: e.clientY },
+                    moved: false,
+                    clickAction,
+                };
+                capture(e);
+            });
             return;
         }
 
-        // 4b. An edge: select it.
+        // 4b. An edge.
         const edgeEl = e.target.closest && e.target.closest("[data-edge]");
-        if (edgeEl && g.edges[edgeEl.getAttribute("data-edge")]) {
-            onSelect({ kind: "edge", id: edgeEl.getAttribute("data-edge") });
+        const edgeId = edgeEl && edgeEl.getAttribute("data-edge");
+        if (edgeId && g.edges[edgeId]) {
+            startItemInteraction(e, g, sel, world, "edge", edgeId, () => {});
             return;
         }
 
-        // 5a. An expansion triangle: select it and start a move.
+        // 5a. An expansion triangle.
         const expEl = e.target.closest && e.target.closest("[data-expansion]");
         const exp = expEl && (g.expansions || {})[expEl.getAttribute("data-expansion")];
         if (exp) {
-            gesture.current = {
-                kind: "expansionMove",
-                id: exp.id,
-                grab: { x: world.x - exp.x1, y: world.y - exp.y1 },
-                size: { x: exp.x2 - exp.x1, y: exp.y2 - exp.y1 },
-                apexOffset: exp.apexX - exp.x1,
-                press: { x: e.clientX, y: e.clientY },
-                moved: false,
-            };
-            onSelect({ kind: "expansion", id: exp.id });
-            capture(e);
+            startItemInteraction(e, g, sel, world, "expansion", exp.id, (clickAction) => {
+                gesture.current = {
+                    kind: "expansionMove",
+                    id: exp.id,
+                    grab: { x: world.x - exp.x1, y: world.y - exp.y1 },
+                    size: { x: exp.x2 - exp.x1, y: exp.y2 - exp.y1 },
+                    apexOffset: exp.apexX - exp.x1,
+                    press: { x: e.clientX, y: e.clientY },
+                    moved: false,
+                    clickAction,
+                };
+                capture(e);
+            });
             return;
         }
 
-        // 5b. A frame's border: select it and start a move.
+        // 5b. A frame's border.
         const frameEl = e.target.closest && e.target.closest("[data-frame]");
         const frame = frameEl && g.frames[frameEl.getAttribute("data-frame")];
         if (frame) {
-            gesture.current = {
-                kind: "frameMove",
-                id: frame.id,
-                grab: { x: world.x - frame.x1, y: world.y - frame.y1 },
-                size: { x: frame.x2 - frame.x1, y: frame.y2 - frame.y1 },
-                press: { x: e.clientX, y: e.clientY },
-                moved: false,
-            };
-            onSelect({ kind: "frame", id: frame.id });
-            capture(e);
+            startItemInteraction(e, g, sel, world, "frame", frame.id, (clickAction) => {
+                gesture.current = {
+                    kind: "frameMove",
+                    id: frame.id,
+                    grab: { x: world.x - frame.x1, y: world.y - frame.y1 },
+                    size: { x: frame.x2 - frame.x1, y: frame.y2 - frame.y1 },
+                    press: { x: e.clientX, y: e.clientY },
+                    moved: false,
+                    clickAction,
+                };
+                capture(e);
+            });
             return;
         }
 
-        // 6. Empty sheet: deselect and pan.
-        onSelect(null);
-        gesture.current = { kind: "pan", last: { x: e.clientX, y: e.clientY } };
+        // 6. Empty sheet: drag to box-select (click deselects unless Shift is held).
+        gesture.current = {
+            kind: "boxSelect",
+            start: world,
+            press: { x: e.clientX, y: e.clientY },
+            moved: false,
+            additive: e.shiftKey,
+            base: sel,
+        };
+        setMarquee({ kind: "select", x1: world.x, y1: world.y, x2: world.x, y2: world.y });
         capture(e);
     };
 
@@ -264,6 +401,41 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
         }
 
         const world = toWorld(e.clientX, e.clientY);
+
+        if (g.kind === "boxSelect") {
+            if (!g.moved && Math.hypot(e.clientX - g.press.x, e.clientY - g.press.y) < CLICK_SLOP) return;
+            g.moved = true;
+            const rect = { kind: "select", x1: g.start.x, y1: g.start.y, x2: world.x, y2: world.y };
+            setMarquee(rect);
+            const hits = itemsInRect(current, rect);
+            onSelect(g.additive ? mergeUnique(g.base, hits) : hits);
+            return;
+        }
+
+        if (g.kind === "moveSelection") {
+            if (!g.moved && Math.hypot(e.clientX - g.press.x, e.clientY - g.press.y) < CLICK_SLOP) return;
+            g.moved = true;
+            const rawDx = world.x - g.start.x;
+            const rawDy = world.y - g.start.y;
+            let targetDx;
+            let targetDy;
+            if (e.altKey || !g.anchorStart) {
+                targetDx = Math.round(rawDx * 100) / 100;
+                targetDy = Math.round(rawDy * 100) / 100;
+            } else {
+                const snappedX = Math.round((g.anchorStart.x + rawDx) / g.step) * g.step;
+                const snappedY = Math.round((g.anchorStart.y + rawDy) / g.step) * g.step;
+                targetDx = snappedX - g.anchorStart.x;
+                targetDy = snappedY - g.anchorStart.y;
+            }
+            const dx = targetDx - g.applied.x;
+            const dy = targetDy - g.applied.y;
+            if (dx !== 0 || dy !== 0) {
+                g.applied = { x: targetDx, y: targetDy };
+                dispatch({ type: "moveSelection", ids: g.ids, dx, dy, transient: true });
+            }
+            return;
+        }
 
         if (g.kind === "atom") {
             if (!g.moved && Math.hypot(e.clientX - g.press.x, e.clientY - g.press.y) < CLICK_SLOP) return;
@@ -348,6 +520,20 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
         const g = gesture.current;
         if (!g) return;
 
+        if (g.kind === "boxSelect") {
+            const { graph: current } = latest.current;
+            const world = toWorld(e.clientX, e.clientY);
+            gesture.current = null;
+            setMarquee(null);
+            if (!g.moved) {
+                if (!g.additive) onSelect([]);
+            } else {
+                const hits = itemsInRect(current, { x1: g.start.x, y1: g.start.y, x2: world.x, y2: world.y });
+                onSelect(g.additive ? mergeUnique(g.base, hits) : hits);
+            }
+            return;
+        }
+
         if (g.kind === "edge") {
             const { graph: current, zoom: z } = latest.current;
             const world = toWorld(e.clientX, e.clientY);
@@ -357,7 +543,7 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
             if (target) {
                 const id = uuidv4();
                 dispatch({ type: "addEdge", id, from: g.from, to: { atom: target.atom, port: target.port } });
-                onSelect({ kind: "edge", id });
+                onSelect([{ kind: "edge", id }]);
                 onEdgeDrawn(id);
             }
             return;
@@ -373,16 +559,19 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
             if (Math.abs(rect.x2 - rect.x1) >= 1 && Math.abs(rect.y2 - rect.y1) >= 1) {
                 if (g.kind === "frameDraw") {
                     dispatch({ type: "addFrame", id, ...rect, background: g.background });
-                    onSelect({ kind: "frame", id });
+                    onSelect([{ kind: "frame", id }]);
                 } else {
                     dispatch({ type: "addExpansion", id, ...rect, direction: g.direction });
-                    onSelect({ kind: "expansion", id });
+                    onSelect([{ kind: "expansion", id }]);
                 }
                 onFrameDrawn(id);
             }
             return;
         }
 
+        if (!g.moved && g.clickAction) {
+            onSelect(g.clickAction);
+        }
         endGesture(false);
     };
 
@@ -392,6 +581,7 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
         handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel },
         drawing,
         marquee,
+        panning: panningActive ? "active" : (spaceHeld ? "ready" : null),
         toWorld,
     };
 };

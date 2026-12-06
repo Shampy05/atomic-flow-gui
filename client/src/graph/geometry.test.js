@@ -3,7 +3,7 @@ import {
     portWorld, nearestPort, occupiedPorts,
     handleToWorld, worldToHandle, edgeBezier, bezierPoint,
     classifyCurvature, snap, toGrid, freeGridPoint, offsetPath,
-    unavailablePorts, portHandleToWorld, worldToPortHandle, UP,
+    unavailablePorts, portHandleToWorld, worldToPortHandle, itemsInRect, UP,
 } from "./geometry";
 import { emptyGraph, createEdge } from "./model";
 import { STUB_ENDS } from "./toExportModel";
@@ -217,5 +217,54 @@ describe("grid", () => {
         const free = freeGridPoint(graph, { x: 10, y: 0 });
         expect(Math.abs(free.x) + Math.abs(free.y)).toBe(GRID);
         expect(freeGridPoint(graph, { x: 290, y: 10 })).toEqual({ x: 300, y: 0 });
+    });
+});
+
+describe("itemsInRect", () => {
+    it("selects items inside a marquee box without grabbing an enclosing outer frame", () => {
+        const graph = {
+            ...graphWith(
+                [
+                    { id: "a", type: "upwardTriangle", x: 0, y: 0 },
+                    { id: "b", type: "downwardTriangle", x: 0, y: -200 },
+                    { id: "far", type: "circleFilled", x: 500, y: 0 },
+                ],
+                [createEdge("e", { atom: "a", port: "top" }, { atom: "b", port: "bottom" })]
+            ),
+            frames: {
+                outer: { id: "outer", x1: -200, y1: -350, x2: 200, y2: 150, background: false },
+            },
+            expansions: {
+                ex: { id: "ex", x1: -60, y1: -240, x2: 60, y2: -160, apexX: 0, direction: "down" },
+            },
+            labels: {
+                lbl: { id: "lbl", x: 25, y: -100, text: "x", side: "right" },
+            },
+            order: {
+                atoms: ["a", "b", "far"],
+                edges: ["e"],
+                frames: ["outer"],
+                expansions: ["ex"],
+                labels: ["lbl"],
+            },
+        };
+
+        // Inside `outer`, selecting a, b, ex, lbl, e — but NOT `outer` and NOT `far`.
+        const innerHits = itemsInRect(graph, { x1: -80, y1: -250, x2: 80, y2: 50 });
+        expect(innerHits).toEqual([
+            { kind: "atom", id: "a" },
+            { kind: "atom", id: "b" },
+            { kind: "expansion", id: "ex" },
+            { kind: "label", id: "lbl" },
+            { kind: "edge", id: "e" },
+        ]);
+
+        // Crossing `outer`'s border includes `outer`.
+        const borderHits = itemsInRect(graph, { x1: 180, y1: -100, x2: 240, y2: 0 });
+        expect(borderHits).toEqual([{ kind: "frame", id: "outer" }]);
+
+        // Crossing only an edge's curve selects that edge.
+        const edgeOnlyHits = itemsInRect(graph, { x1: -10, y1: -110, x2: 10, y2: -90 });
+        expect(edgeOnlyHits).toEqual([{ kind: "edge", id: "e" }]);
     });
 });

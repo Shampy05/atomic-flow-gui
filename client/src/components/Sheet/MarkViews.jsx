@@ -79,6 +79,24 @@ export const FramePreview = ({ marquee }) => (
 );
 
 /**
+ * Marquee selection box drawn when dragging across the sheet.
+ *
+ * @param {object} props
+ * @param {object} props.marquee - { x1, y1, x2, y2 }
+ *
+ * @returns {JSX.Element}
+ */
+export const SelectPreview = ({ marquee }) => (
+    <rect
+        className="select-preview"
+        x={Math.min(marquee.x1, marquee.x2)}
+        y={Math.min(marquee.y1, marquee.y2)}
+        width={Math.abs(marquee.x2 - marquee.x1)}
+        height={Math.abs(marquee.y2 - marquee.y1)}
+    />
+);
+
+/**
  * An expansion triangle (\afexpd when apex is at top, \afexpu when apex is at
  * bottom).
  *
