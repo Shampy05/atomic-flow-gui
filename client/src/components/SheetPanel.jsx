@@ -15,18 +15,19 @@ const macroOf = (entry) => {
  * @param {object} props
  * @param {Array} props.entries - per-item LaTeX entries from latexEntries()
  * @param {string} props.latex - the full exported LaTeX
- * @param {string|null} props.selectedSVG - ID of the selected atom
- * @param {function} props.onSelect - selects an atom by ID
+ * @param {object|null} props.selection - the selected item, { kind, id }
+ * @param {function} props.onSelect - receives a selection ({ kind, id }) or null
  * @param {'idle'|'copied'|'stale'|'error'} props.copyState
  * @param {function} props.onCopy - copies the LaTeX
  * @param {function} props.onClear - removes every atom and edge
  *
  * @returns {JSX.Element} SheetPanel
  */
-const SheetPanel = ({ entries, latex, selectedSVG, onSelect, copyState, onCopy, onClear }) => {
+const SheetPanel = ({ entries, latex, selection, onSelect, copyState, onCopy, onClear }) => {
     const [confirmingClear, setConfirmingClear] = useState(false);
     const isEmpty = entries.length === 0;
     const atomCount = entries.filter(entry => entry.kind === "atom").length;
+    let atomIndex = 0;
 
     const status = {
         copied: { text: "Copied", className: "latex__status--copied", icon: <IconCheck width="12" height="12" /> },
@@ -49,7 +50,10 @@ const SheetPanel = ({ entries, latex, selectedSVG, onSelect, copyState, onCopy, 
                         {entries.map((entry, index) => {
                             const { position, macro } = macroOf(entry.latex);
                             const name = ATOM_NAMES[entry.shapeType] || entry.shapeType;
-                            const key = entry.kind === "atom" ? keyFor(index) : "—";
+                            // Key letters count atoms only, matching the marks on the sheet.
+                            const key = entry.kind === "atom" ? keyFor(atomIndex++) : "—";
+                            const selectable = entry.kind !== "edge";
+                            const pressed = !!selection && selection.kind === entry.kind && selection.id === entry.id;
                             const content = (
                                 <>
                                     <span className="index-row__key">{key}</span>
@@ -61,12 +65,12 @@ const SheetPanel = ({ entries, latex, selectedSVG, onSelect, copyState, onCopy, 
                             );
                             return (
                                 <li key={entry.id || index}>
-                                    {entry.kind === "atom" ? (
+                                    {selectable ? (
                                         <button
                                             type="button"
                                             className="index-row"
-                                            aria-pressed={selectedSVG === entry.id}
-                                            onClick={() => onSelect(selectedSVG === entry.id ? null : entry.id)}
+                                            aria-pressed={pressed}
+                                            onClick={() => onSelect(pressed ? null : { kind: entry.kind, id: entry.id })}
                                         >
                                             {content}
                                         </button>
@@ -102,7 +106,7 @@ const SheetPanel = ({ entries, latex, selectedSVG, onSelect, copyState, onCopy, 
                 {confirmingClear ? (
                     <>
                         <p className="clear__question" role="alert">
-                            Remove all {atomCount} {atomCount === 1 ? "atom" : "atoms"} and their edges? This can't be undone.
+                            Remove {atomCount === 0 ? "everything on the sheet" : <>all {atomCount} {atomCount === 1 ? "atom" : "atoms"}, their edges, and any frames and labels</>}? You can undo this with <kbd>⌘Z</kbd> or <kbd>Ctrl Z</kbd>.
                         </p>
                         <div className="clear">
                             <button type="button" className="btn" onClick={() => setConfirmingClear(false)} autoFocus>Keep them</button>

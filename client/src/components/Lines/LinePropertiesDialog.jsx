@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Dialog } from "@mui/material";
 
 /** The edge inks the LaTeX export understands, with the colour each prints in. */
-const INKS = [
+export const INKS = [
     { value: "black", label: "Black", swatch: "#141414" },
     { value: "yellow", label: "Yellow", swatch: "#ffff00" },
     { value: "red", label: "Red", swatch: "#ff0000" },
@@ -10,33 +10,36 @@ const INKS = [
 ];
 
 /**
- * Dialog for the properties of the edge just drawn: its labels on either side,
- * its ink, and whether it is a single or double line. The dialog opens on
- * every new edge, so a modal is kept here: the edge is incomplete until its
- * properties are set.
+ * Dialog for an edge's properties: its labels on either side, its ink, and
+ * whether it is a single or double line. It opens on every new edge (the edge
+ * is incomplete until its properties are set) and when an existing edge is
+ * edited (double-click, or Enter on the selected edge).
  *
  * @param {Object} props
  * @param {boolean} props.isOpen - Whether the dialog is open
  * @param {function} props.onClose - Callback for when the dialog is closed
  * @param {function} props.onSave - Callback with (color, leftText, rightText, lineType)
+ * @param {Object} [props.initial] - The edge's current { color, leftText, rightText, style }
+ * @param {boolean} [props.isNew] - Whether the edge was just drawn
  *
  * @returns {JSX.Element} LinePropertiesDialog
  */
-function LinePropertiesDialog({ isOpen, onClose, onSave }) {
+function LinePropertiesDialog({ isOpen, onClose, onSave, initial, isNew = true }) {
     const [color, setColor] = useState('black');
     const [leftText, setLeftText] = useState('');
     const [rightText, setRightText] = useState('');
     const [lineType, setLineType] = useState('single');
     const firstField = useRef(null);
 
-    // Each new edge starts from the defaults.
+    // Start from the edge's current properties each time the dialog opens.
     useEffect(() => {
         if (isOpen) {
-            setColor('black');
-            setLeftText('');
-            setRightText('');
-            setLineType('single');
+            setColor((initial && initial.color) || 'black');
+            setLeftText((initial && initial.leftText) || '');
+            setRightText((initial && initial.rightText) || '');
+            setLineType((initial && initial.style) || 'single');
         }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen]);
 
     const handleSubmit = (event) => {
@@ -95,7 +98,7 @@ function LinePropertiesDialog({ isOpen, onClose, onSave }) {
                 </fieldset>
 
                 <div className="dialog-actions">
-                    <button type="button" className="btn" onClick={onClose}>Keep defaults</button>
+                    <button type="button" className="btn" onClick={onClose}>{isNew ? "Keep defaults" : "Cancel"}</button>
                     <button type="submit" className="btn btn--primary">Save edge</button>
                 </div>
             </form>

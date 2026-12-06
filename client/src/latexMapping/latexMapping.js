@@ -36,10 +36,10 @@ export const LATEX_MAP_DOWNWARD_TRIANGLE = {
  */
 export const LATEX_MAP_UPWARD_TRIANGLE_FILLED = {
     'upwardTriangleFilledWithTopLine': "\\afwus {}{}",
-    'upwardTriangleFilledWithBottomTwoLines': "\\afcuns",
+    'upwardTriangleFilledWithBottomTwoLines': "\\afcusn",
     'upwardTriangleFilledWithThreeLines': "\\afcus {}{}{}{}{}{}",
     'upwardTriangleFilledWithBottomLine': "\\afaus {}{}",
-    'upwardTriangleFilled': "\\afwuns",
+    'upwardTriangleFilled': "\\afwusn",
     // ... other filled triangle shape variations and their latex commands
 };
 
@@ -49,10 +49,10 @@ export const LATEX_MAP_UPWARD_TRIANGLE_FILLED = {
  */
 export const LATEX_MAP_DOWNWARD_TRIANGLE_FILLED = {
     'downwardTriangleFilledWithTopLine': "\\afads {}{}",
-    'downwardTriangleFilledWithTwoTopLines': "\\afcdns",
+    'downwardTriangleFilledWithTwoTopLines': "\\afcdsn",
     'downwardTriangleFilledWithThreeLines': "\\afcds {}{}{}{}{}{}",
     'downwardTriangleFilledWithBottomLine': "\\afwds {}{}",
-    'downwardTriangleFilled': "\\afadns",
+    'downwardTriangleFilled': "\\afadsn",
 }
 
 /**
@@ -82,39 +82,7 @@ export const LATEX_MAP_CIRCLE = {
     'circleWithTopLine': "\\afdu {}{}",
     'circleWithTopTwoLinesAndBottomLine': "\\afcdd {}{}{}{}{}{}",
     'circleWithBottomTwoLinesAndTopLine': "\\afcud {}{}{}{}{}{}",
-    'circleWithTopTwoLines': "afcddn {}{}{}{}",
+    'circleWithTopTwoLines': "\\afcddn {}{}{}{}",
     'circleWithBottomTwoLines': "\\afcudn {}{}{}{}",
     'circleFilled': "\\afd",
-}
-
-/**
- * @constant {Object} LATEX_MAP_LEFT_BULGE - object containing all the left
- * bulge arc variations and their latex commands.
- */
-export const LATEX_MAP_LEFT_BULGE = {
-    'left-bulge:': "\\afcl 48{}{}",
-}
-
-/**
- * @constant {Object} LATEX_MAP_RIGHT_BULGE - object containing all the right
- * bulge arc variations and their latex commands.
- */
-export const LATEX_MAP_RIGHT_BULGE = {
-    'right-bulge:': "\\afcr 48{}{}",
-}
-
-/**
- * @constant {Object} LATEX_MAP_S_CURVE - object containing all the s-curve
- * variations and their latex commands.
- */
-export const LATEX_MAP_S_CURVE = {
-    's-curve': "\\afjl 44{}{}",
-}
-
-/**
- * @constant {Object} LATEX_MAP_INVERTED_S_CURVE - object containing all the
- * inverted s-curve variations and their latex commands.
- */
-export const LATEX_MAP_INVERTED_S_CURVE = {
-    'inverted-s-curve': "\\afjr 44{}{}",
 }

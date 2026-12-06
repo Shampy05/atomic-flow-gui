@@ -27,15 +27,32 @@ export const ATOMS = [
 
 /**
  * @constant {Object} ATOM_NAMES - human-readable names keyed by shape type,
- * including the edge curvatures that export as their own macros.
+ * including the edge macros (keyed `edge-` plus their edgeKind), frames and
+ * labels.
  */
 export const ATOM_NAMES = {
     ...Object.fromEntries(ATOMS.map(atom => [atom.id, atom.name])),
-    "left-bulge": "Edge, left bulge",
-    "right-bulge": "Edge, right bulge",
-    "s-curve": "Edge, S-curve",
-    "inverted-s-curve": "Edge, inverted S-curve",
+    "edge-segment": "Edge",
+    "edge-jump": "Edge, jump",
+    "edge-curl-left": "Edge, curl left",
+    "edge-curl-right": "Edge, curl right",
+    "edge-crossing": "Edges, crossing",
+    "frame": "Frame",
+    "frame-shaded": "Frame, shaded",
+    "label-left": "Label, left of point",
+    "label-right": "Label, right of point",
 };
+
+/**
+ * @constant {Array} MARKS - the palette's frames and labels, which are drawn
+ * or placed freely rather than joined by edges. A frame entry arms the frame
+ * tool (drag on the sheet to draw one); the label entry is placed like an atom.
+ */
+export const MARKS = [
+    { id: "frame", name: "Frame", macro: "\\affr", hint: "drag on the sheet" },
+    { id: "frameShaded", name: "Shaded frame", macro: "\\affrb", hint: "drag on the sheet" },
+    { id: "label", name: "Label", macro: "\\afll", hint: "" },
+];
 
 /**
  * Returns the key letter for the nth placed item: A..Z, then AA, AB, ...

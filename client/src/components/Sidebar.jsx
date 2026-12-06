@@ -1,35 +1,56 @@
 import React from "react";
 import DraggableSVG from "./DraggableSVG";
-import { ATOMS } from "../constants/atoms";
+import { AtomGlyph } from "./Glyphs";
+import { ATOMS, MARKS } from "../constants/atoms";
 
 /**
- * The atom palette: every atom drawn in chalk with the macro it exports to.
+ * The palette: every atom drawn in chalk with the macro it exports to, then
+ * the frames and the label. Atoms and the label are dragged onto the sheet
+ * (or placed at its centre with Enter); a frame entry arms the frame tool,
+ * and the frame is drawn by dragging on the sheet.
  *
  * @param {object} props
- * @param {function} props.setDraggedId - Function to set the ID of the dragged SVG.
- * @param {function} props.setMovingSVG - Function to set the ID of the moving SVG.
- * @param {boolean} props.isDrawing - Whether an edge is currently being drawn.
- * @param {function} props.onPlace - Places an atom at the centre of the sheet.
+ * @param {function} props.onPlace - Places an atom or label at the centre of the view.
+ * @param {string|null} props.tool - the armed frame tool, if any
+ * @param {function} props.onTool - arms a frame tool by id, or disarms with null
  *
  * @returns {JSX.Element} Sidebar
  */
-const Sidebar = ({ setDraggedId, setMovingSVG, isDrawing, onPlace }) => (
+const Sidebar = ({ onPlace, tool, onTool }) => (
     <nav className="rail" aria-label="Atoms">
         <h2 className="section-title">Atoms</h2>
         <ul className="atom-list">
             {ATOMS.map(atom => (
                 <li key={atom.id}>
-                    <DraggableSVG
-                        atom={atom}
-                        setDraggedId={setDraggedId}
-                        setMovingSVG={setMovingSVG}
-                        isDrawing={isDrawing}
-                        onPlace={onPlace}
-                    />
+                    <DraggableSVG atom={atom} onPlace={onPlace} />
                 </li>
             ))}
         </ul>
-        <p className="rail__hint">Drag an atom onto the sheet, or focus it and press Enter.</p>
+        <h2 className="section-title">Frames and labels</h2>
+        <ul className="atom-list">
+            {MARKS.map(mark => (
+                <li key={mark.id}>
+                    {mark.id === "label" ? (
+                        <DraggableSVG atom={mark} onPlace={onPlace} />
+                    ) : (
+                        <button
+                            type="button"
+                            className="atom-row"
+                            aria-pressed={tool === mark.id}
+                            onClick={() => onTool(tool === mark.id ? null : mark.id)}
+                            aria-label={`${mark.name}, ${mark.macro}. Press to draw one by dragging on the sheet`}
+                        >
+                            <span className="atom-row__glyph"><AtomGlyph type={mark.id} /></span>
+                            <span>
+                                <span className="atom-row__name">{mark.name}</span>
+                                <code className="atom-row__macro">{tool === mark.id ? "drag on the sheet" : mark.macro}</code>
+                            </span>
+                        </button>
+                    )}
+                </li>
+            ))}
+        </ul>
+        <p className="rail__hint">Drag an atom onto the sheet, or focus it and press Enter. Press F to draw a frame.</p>
     </nav>
 );
 

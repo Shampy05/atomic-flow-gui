@@ -1,236 +1,225 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
-import * as d3 from "d3";
-import Grid from "../grid";
-import Line from "../../components/Lines/LineComponent"
-import ShapeComponent from "../../components/Shapes/ShapeComponent";
-import useCanvasDragAndDrop from "../../utils/UseCanvasDragAndDrop";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useDrop } from "react-dnd";
+import AtomView from "../../components/Sheet/AtomView";
+import EdgeView, { EdgeHandles } from "../../components/Sheet/EdgeView";
+import GridLayer from "../../components/Sheet/GridLayer";
+import { FrameView, FrameHandles, FramePreview, LabelView } from "../../components/Sheet/MarkViews";
+import { isEmptyGraph } from "../../graph/model";
+import useSheetPointer from "../../components/Sheet/useSheetPointer";
+import { edgeBezier, occupiedPorts } from "../../graph/geometry";
 import { keyFor } from "../../constants/atoms";
 
+/** Zoom limits. */
+export const MIN_ZOOM = 0.25;
+export const MAX_ZOOM = 4;
+
+const clampZoom = (z) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+
 /**
- * The figure sheet. It renders the placed atoms and edges on a white sheet
- * that matches the printed figure, handles dropping atoms from the palette,
- * drawing edges between nodes, and selecting atoms.
+ * The figure sheet: one SVG in world coordinates (origin on the grid origin)
+ * holding the grid, the edges, the atoms and the editing marks. React draws
+ * everything; useSheetPointer handles every pointer gesture.
  *
  * @param {object} props
- * @param {function} props.addSVG - Function to add an SVG to the canvas.
- * @param {array} props.SVGs - Array of SVGs on the canvas.
- * @param {function} props.setSVGs - Function to set the SVGs on the canvas.
- * @param {number} props.step - Grid step size.
- * @param {boolean} props.isDrawing - Whether an edge is currently being drawn.
- * @param {function} props.setIsDrawing - Function to set whether an edge is currently being drawn.
- * @param {array} props.lines - Array of lines on the canvas.
- * @param {function} props.setLines - Function to set the lines on the canvas.
- * @param {number} props.zoomLevel - Zoom level of the canvas.
- * @param {string|null} props.selectedSVG - ID of the selected atom.
- * @param {function} props.setSelectedSVG - Selects an atom (or null to deselect).
- * @param {function} props.onDimensions - Receives the sheet's measured size.
+ * @param {object} props.graph - the graph model
+ * @param {function} props.dispatch - history dispatch
+ * @param {object|null} props.selection - { kind: 'atom'|'edge', id }
+ * @param {function} props.onSelect - receives a selection or null
+ * @param {object} props.view - { zoom, pan: {x, y} } with pan the world point at the centre
+ * @param {function} props.setView - updates the view
+ * @param {function} props.onDropAtom - (atomType, worldPoint) for palette drops
+ * @param {function} props.onEditEdge - (edgeId, isNew) opens the edge dialog
+ * @param {function} props.onEditMark - (kind, id) opens a frame's or label's dialog
+ * @param {string|null} props.tool - 'frame' or 'frameShaded' while the frame tool is armed
+ * @param {function} props.onFrameDrawn - called with a new frame's id
  *
  * @returns {JSX.Element} Canvas
  */
-const Canvas = ({ addSVG, SVGs, setSVGs, step, isDrawing, setIsDrawing, lines, setLines, zoomLevel, selectedSVG, setSelectedSVG, onDimensions }) => {
-    const svgRef = useRef();
-    const canvasRef = useRef(null);
-    const [, setStartPosition] = useState({x: 0, y: 0});
-    const [allNodes, setAllNodes] = useState([]);
-    const [isLineDialogOpen, setIsLineDialogOpen] = useState(false);
-    const [canvasDimensions, setCanvasDimensions] = useState({ width: 0, height: 0 });
-    const [isLineDrawn, setIsLineDrawn] = useState(false);
+const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAtom, onEditEdge, onEditMark, tool, onFrameDrawn }) => {
+    const sheetRef = useRef(null);
+    const svgRef = useRef(null);
+    const [size, setSize] = useState({ width: 0, height: 0 });
+    const { zoom, pan } = view;
 
-    /**
-     * Measure the sheet once it is laid out. Grid coordinates (and therefore
-     * the exported positions) are measured from its centre.
-     */
+    /** Track the sheet's size; the view is centred on `pan` whatever it is. */
     useEffect(() => {
-        if (canvasRef.current) {
-            const dimensions = {
-                width: canvasRef.current.clientWidth,
-                height: canvasRef.current.clientHeight
-            };
-            setCanvasDimensions(dimensions);
-            if (onDimensions) onDimensions(dimensions);
+        const el = sheetRef.current;
+        if (!el) return undefined;
+        const measure = () => setSize({ width: el.clientWidth, height: el.clientHeight });
+        measure();
+        if (typeof ResizeObserver === "undefined") {
+            window.addEventListener("resize", measure);
+            return () => window.removeEventListener("resize", measure);
         }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+        const observer = new ResizeObserver(measure);
+        observer.observe(el);
+        return () => observer.disconnect();
     }, []);
 
-    /**
-     * Open the edge dialog when a drag ends.
-     */
-    const handleDragEnd = useCallback(() => {
-        setIsLineDialogOpen(true);
-    }, []);
-
-    /**
-     * Clicking empty sheet deselects.
-     */
-    const handleCanvasClick = () => {
-        setSelectedSVG(null);
+    const visible = {
+        x: pan.x - size.width / zoom / 2,
+        y: pan.y - size.height / zoom / 2,
+        width: size.width / zoom,
+        height: size.height / zoom,
     };
 
-    useCanvasDragAndDrop(canvasRef, addSVG, setSVGs, setLines, handleDragEnd);
+    const panBy = (dx, dy) => setView(v => ({ ...v, pan: { x: v.pan.x + dx, y: v.pan.y + dy } }));
 
-    /**
-     * Start drawing an edge when the pointer goes down on a node.
-     */
-    const handleMouseDown = (event) => {
-        if (!event.target.classList.contains('node')) {
-            return;
-        }
+    const { handlers, drawing, marquee, toWorld } = useSheetPointer({
+        svgRef,
+        graph,
+        dispatch,
+        zoom,
+        selection,
+        onSelect,
+        onEdgeDrawn: (id) => onEditEdge(id, true),
+        panBy,
+        tool,
+        onFrameDrawn,
+    });
 
-        setIsDrawing(true);
-        const point = d3.pointer(event);
-        setLines(prev => [...prev, {
-            start: { x: point[0], y: point[1] },
-            end: { x: point[0], y: point[1] },
-            color: "black",
-            leftText: "",
-            rightText: ""
-        }]);
-    }
-
-    /**
-     * Follow the pointer with the free end of the edge being drawn.
-     */
-    const handleMouseMove = (event) => {
-        if (!isDrawing) return;
-        const point = d3.pointer(event);
-        setLines(prev => {
-            const lines = [...prev];
-            const lastLineIndex = lines.length - 1;
-            if (lastLineIndex >= 0) {
-                lines[lastLineIndex] = {
-                    ...lines[lastLineIndex],
-                    end: {x: point[0], y: point[1]},
-                };
-            }
-            return lines;
-        });
-    }
-
-    /**
-     * Finish drawing; open the edge dialog when an edge was being drawn.
-     */
-    const handleMouseUp = () => {
-        setIsDrawing(false);
-        if (isDrawing) {
-            setIsLineDialogOpen(true);
-        }
-    }
-
-    /**
-     * Delete or Backspace removes the selected atom and every edge attached to
-     * it. Keys typed into a text field are left alone.
-     */
+    /** Wheel pans; Ctrl/⌘ + wheel (and trackpad pinch) zooms around the pointer. */
+    const latestView = useRef(view);
+    latestView.current = view;
     useEffect(() => {
-        const handleKeyDown = (e) => {
-            if (e.key !== "Delete" && e.key !== "Backspace") return;
-            const tag = e.target && e.target.tagName;
-            if (tag === "INPUT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable)) return;
-            if (!selectedSVG) return;
-
+        const svg = svgRef.current;
+        if (!svg) return undefined;
+        const onWheel = (e) => {
             e.preventDefault();
-            setSVGs(SVGs.filter(svg => svg.id !== selectedSVG));
-            setLines(lines.filter(line =>
-                !(line.startNode && line.startNode.svgId === selectedSVG) &&
-                !(line.endNode && line.endNode.svgId === selectedSVG)
-            ));
-            setSelectedSVG(null);
+            const { zoom: z, pan: p } = latestView.current;
+            if (e.ctrlKey || e.metaKey) {
+                const next = clampZoom(z * Math.exp(-e.deltaY * 0.01));
+                const w = toWorld(e.clientX, e.clientY);
+                const k = z / next;
+                setView({ zoom: next, pan: { x: w.x - (w.x - p.x) * k, y: w.y - (w.y - p.y) * k } });
+            } else {
+                setView({ zoom: z, pan: { x: p.x + e.deltaX / z, y: p.y + e.deltaY / z } });
+            }
         };
+        svg.addEventListener("wheel", onWheel, { passive: false });
+        return () => svg.removeEventListener("wheel", onWheel);
+    }, [toWorld, setView]);
 
-        document.addEventListener("keydown", handleKeyDown);
-        return () => document.removeEventListener("keydown", handleKeyDown);
-    }, [selectedSVG, SVGs, lines, setSVGs, setLines, setSelectedSVG]);
+    /** Atoms dragged in from the palette land on the grid point under the pointer. */
+    const dropRef = useRef(onDropAtom);
+    dropRef.current = onDropAtom;
+    const [, drop] = useDrop(() => ({
+        accept: "svg",
+        drop: (item, monitor) => {
+            const pointer = monitor.getClientOffset();
+            if (pointer) dropRef.current(item.id, toWorld(pointer.x, pointer.y));
+        },
+    }), [toWorld]);
+    drop(sheetRef);
+
+    const occupied = useMemo(() => occupiedPorts(graph), [graph]);
 
     /** Atoms joined to the selected atom by an edge stay at full strength. */
+    const selectedAtom = selection && selection.kind === "atom" ? selection.id : null;
     const connected = new Set();
-    if (selectedSVG) {
-        connected.add(selectedSVG);
-        lines.forEach(line => {
-            const a = line.startNode && line.startNode.svgId;
-            const b = line.endNode && line.endNode.svgId;
-            if (a === selectedSVG && b) connected.add(b);
-            if (b === selectedSVG && a) connected.add(a);
+    if (selectedAtom) {
+        connected.add(selectedAtom);
+        Object.values(graph.edges).forEach(edge => {
+            if (edge.from.atom === selectedAtom) connected.add(edge.to.atom);
+            if (edge.to.atom === selectedAtom) connected.add(edge.from.atom);
         });
     }
 
+    const selectedEdge = selection && selection.kind === "edge" ? graph.edges[selection.id] : null;
+    const selectedBezier = selectedEdge && edgeBezier(graph, selectedEdge);
+
+    const selectedFrame = selection && selection.kind === "frame" ? graph.frames[selection.id] : null;
+
+    const onDoubleClick = (e) => {
+        const markEl = e.target.closest && e.target.closest("[data-label], [data-frame]");
+        if (markEl) {
+            const kind = markEl.hasAttribute("data-label") ? "label" : "frame";
+            const id = markEl.getAttribute(`data-${kind}`);
+            if ((kind === "label" ? graph.labels : graph.frames)[id]) onEditMark(kind, id);
+            return;
+        }
+        const edgeEl = e.target.closest && e.target.closest("[data-edge]");
+        if (edgeEl && graph.edges[edgeEl.getAttribute("data-edge")]) {
+            onEditEdge(edgeEl.getAttribute("data-edge"), false);
+        }
+    };
+
+    const isEmpty = isEmptyGraph(graph);
+    const cursor = drawing || tool ? "crosshair" : undefined;
+
     return (
-        <div ref={canvasRef} className="sheet" aria-label="Figure sheet">
-            {SVGs.length === 0 && (
+        <div ref={sheetRef} className="sheet" aria-label="Figure sheet">
+            {isEmpty && (
                 <div className="sheet-empty">
                     <div className="sheet-empty__body">
                         <h2>Start your flow</h2>
                         <ol>
-                            <li>Drag an atom from the Atoms list onto the sheet.</li>
+                            <li>Drag an atom from the Atoms list onto the sheet. It lands on the nearest grid point.</li>
                             <li>Drag from one atom's node to another's to draw an edge, then set its colour, labels and line style.</li>
-                            <li>Drag an edge's handles to bend it. The LaTeX panel updates as you go.</li>
+                            <li>Click an edge and drag the handles at its ends to bend it. The LaTeX panel updates as you go.</li>
+                            <li>Pick Frame and drag on the sheet to box part of the flow; drop a Label to name it.</li>
                         </ol>
                     </div>
                 </div>
             )}
-            {SVGs.map((SVG, index) => {
-                const step = 100;
-                // Calculate the middle point of each SVG
-                const middleX = SVG.position.x + (SVG.width / 2);
-                const middleY = SVG.position.y + (SVG.height / 2);
-
-                // Convert the middle point to grid coordinates
-                const centerX = canvasDimensions.width / 2;
-                const centerY = canvasDimensions.height / 2;
-
-                const translatedX = middleX - centerX;
-                const translatedY = middleY - centerY;
-
-                const gridX = translatedX / step;
-                const gridY = -translatedY / step;
-
-                const roundedGridX = Math.round(gridX);
-                const roundedGridY = Math.round(gridY);
-                return (
-                    <ShapeComponent
-                    SVG={SVG}
-                    keyLabel={keyFor(index)}
-                    receded={!!selectedSVG && !connected.has(SVG.id)}
-                    setSVGs={setSVGs}
-                    gridPosition={{ x: roundedGridX, y: roundedGridY }}
-                    selected={selectedSVG === SVG.id}
-                    select={setSelectedSVG}
-                    setIsDrawing={setIsDrawing}
-                    isDrawing={isDrawing}
-                    setLines={setLines}
-                    step={step}
-                    isLineDrawn={isLineDrawn}
-                    setIsLineDrawn={setIsLineDrawn}
-                    lines={lines}
-                    setStartPosition={setStartPosition}
-                    setIsLineDialogOpen={setIsLineDialogOpen}
-                    svgPosition={SVG.position}
-                    allNodes={allNodes}
-                    setAllNodes={setAllNodes}
-                    canvasDimensions={canvasDimensions}
-                    key={SVG.id}
-                />
-                )
-            })}
-            <Grid height={canvasDimensions.height} width={canvasDimensions.width} zoomLevel={zoomLevel} step={step} showLabels={SVGs.length > 0}/>
             <svg
                 ref={svgRef}
-                style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }}
-                onMouseDown={handleMouseDown}
-                onMouseMove={handleMouseMove}
-                onMouseUp={handleMouseUp}
-                onClick={handleCanvasClick}
+                className="sheet-svg"
+                viewBox={`${visible.x} ${visible.y} ${visible.width || 1} ${visible.height || 1}`}
+                style={{ cursor }}
+                onDoubleClick={onDoubleClick}
+                {...handlers}
             >
-                <Line
-                    lines={lines}
-                    setLines={setLines}
-                    isLineDialogOpen={isLineDialogOpen}
-                    setIsLineDialogOpen={setIsLineDialogOpen}
-                    canvasDimensions={canvasDimensions}
-                    setSVGs={setSVGs}
-                    selectedSVG={selectedSVG}
-                />
+                <GridLayer view={visible} zoom={zoom} showLabels={!isEmpty} />
+                <g className="frames">
+                    {graph.order.frames.map(id => (
+                        <FrameView key={id} frame={graph.frames[id]} selected={selectedFrame === graph.frames[id]} />
+                    ))}
+                </g>
+                <g className="edges">
+                    {graph.order.edges.map(id => {
+                        const edge = graph.edges[id];
+                        const bezier = edgeBezier(graph, edge);
+                        if (!bezier) return null;
+                        const touches = !selectedAtom || edge.from.atom === selectedAtom || edge.to.atom === selectedAtom;
+                        return (
+                            <EdgeView
+                                key={id}
+                                edge={edge}
+                                bezier={bezier}
+                                selected={selectedEdge === edge}
+                                receded={!touches}
+                            />
+                        );
+                    })}
+                </g>
+                <g className="atoms">
+                    {graph.order.atoms.map((id, index) => (
+                        <AtomView
+                            key={id}
+                            atom={graph.atoms[id]}
+                            keyLabel={keyFor(index)}
+                            selected={selectedAtom === id}
+                            receded={!!selectedAtom && !connected.has(id)}
+                            occupied={occupied}
+                            drawing={drawing}
+                        />
+                    ))}
+                </g>
+                <g className="labels">
+                    {graph.order.labels.map(id => (
+                        <LabelView key={id} label={graph.labels[id]} selected={!!selection && selection.kind === "label" && selection.id === id} />
+                    ))}
+                </g>
+                {marquee && <FramePreview marquee={marquee} />}
+                {selectedFrame && <FrameHandles frame={selectedFrame} zoom={zoom} />}
+                {drawing && (
+                    <line className="edge-preview" x1={drawing.origin.x} y1={drawing.origin.y} x2={drawing.to.x} y2={drawing.to.y} />
+                )}
+                {selectedBezier && <EdgeHandles bezier={selectedBezier} zoom={zoom} />}
             </svg>
         </div>
     );
-}
+};
 
 export default Canvas;

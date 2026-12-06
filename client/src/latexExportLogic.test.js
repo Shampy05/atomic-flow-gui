@@ -35,6 +35,6 @@ describe("exportToLatex", () => {
         const svgs = [atom("a", "downwardTriangleFilled", 0, 1), atom("b", "upwardTriangleFilled", 1, 0)];
         const entries = latexEntries(svgs, []).map(entry => entry.latex);
         expect(exportToLatex(svgs, [])).toBe(`\\af{\n${entries.join(";\n")}}`);
-        expect(entries).toEqual(["(0,1)*{\\afadns}", "(1,0)*{\\afwuns}"]);
+        expect(entries).toEqual(["(0,1)*{\\afadsn}", "(1,0)*{\\afwusn}"]);
     });
 });
