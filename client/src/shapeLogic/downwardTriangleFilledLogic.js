@@ -34,10 +34,6 @@ const getConnectedNodeTypeForSVG = (line, SVG) => {
 export const downwardTriangleFilledLogic = (SVG, connectedLines) => {
     const connectedNodeTypes = new Set();
 
-    console.warn('connectedLines', connectedLines);
-    console.warn('SVG', SVG);
-    console.warn('connectedNodeTypes', connectedNodeTypes);
-
     connectedLines.forEach(line => {
         const nodeType = getConnectedNodeTypeForSVG(line, SVG);
         if (nodeType) {

@@ -1,122 +1,77 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Box} from "@mui/material";
 import * as d3 from "d3";
 import Grid from "../grid";
 import Line from "../../components/Lines/LineComponent"
 import ShapeComponent from "../../components/Shapes/ShapeComponent";
 import useCanvasDragAndDrop from "../../utils/UseCanvasDragAndDrop";
+import { keyFor } from "../../constants/atoms";
 
 /**
- * Canvas component. It is used to render the canvas, and to handle
- * the drag and drop functionality of the shapes on the canvas. It also
- * handles the click functionality of the shapes, which is used to select
- * the shapes and to draw lines.
- * 
+ * The figure sheet. It renders the placed atoms and edges on a white sheet
+ * that matches the printed figure, handles dropping atoms from the palette,
+ * drawing edges between nodes, and selecting atoms.
+ *
  * @param {object} props
  * @param {function} props.addSVG - Function to add an SVG to the canvas.
  * @param {array} props.SVGs - Array of SVGs on the canvas.
  * @param {function} props.setSVGs - Function to set the SVGs on the canvas.
  * @param {number} props.step - Grid step size.
- * @param {boolean} props.isDrawing - Whether a shape is currently being drawn.
- * @param {function} props.setIsDrawing - Function to set whether a shape is currently being drawn.
+ * @param {boolean} props.isDrawing - Whether an edge is currently being drawn.
+ * @param {function} props.setIsDrawing - Function to set whether an edge is currently being drawn.
  * @param {array} props.lines - Array of lines on the canvas.
  * @param {function} props.setLines - Function to set the lines on the canvas.
  * @param {number} props.zoomLevel - Zoom level of the canvas.
- * 
+ * @param {string|null} props.selectedSVG - ID of the selected atom.
+ * @param {function} props.setSelectedSVG - Selects an atom (or null to deselect).
+ * @param {function} props.onDimensions - Receives the sheet's measured size.
+ *
  * @returns {JSX.Element} Canvas
  */
-const Canvas = ({ addSVG, SVGs, setSVGs, step, isDrawing, setIsDrawing, lines, setLines, zoomLevel }) => {
+const Canvas = ({ addSVG, SVGs, setSVGs, step, isDrawing, setIsDrawing, lines, setLines, zoomLevel, selectedSVG, setSelectedSVG, onDimensions }) => {
     const svgRef = useRef();
     const canvasRef = useRef(null);
-    const [startPosition, setStartPosition] = useState({x: 0, y: 0});
-    const [selectedSVG, setSelectedSVG] = useState(null);
+    const [, setStartPosition] = useState({x: 0, y: 0});
     const [allNodes, setAllNodes] = useState([]);
     const [isLineDialogOpen, setIsLineDialogOpen] = useState(false);
     const [canvasDimensions, setCanvasDimensions] = useState({ width: 0, height: 0 });
     const [isLineDrawn, setIsLineDrawn] = useState(false);
 
     /**
-     * useEffect hook to set the canvas dimensions. This is used to calculate
-     * the grid coordinates of the SVGs.
-     * 
-     * @returns {void}
+     * Measure the sheet once it is laid out. Grid coordinates (and therefore
+     * the exported positions) are measured from its centre.
      */
     useEffect(() => {
         if (canvasRef.current) {
-            setCanvasDimensions({
+            const dimensions = {
                 width: canvasRef.current.clientWidth,
                 height: canvasRef.current.clientHeight
-            });
+            };
+            setCanvasDimensions(dimensions);
+            if (onDimensions) onDimensions(dimensions);
         }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     /**
-     * useCallback hook to handle the drag end event. This is used to open the
-     * line dialog when the user stops dragging the SVG.
-     * 
-     * @returns {void}
+     * Open the edge dialog when a drag ends.
      */
     const handleDragEnd = useCallback(() => {
         setIsLineDialogOpen(true);
     }, []);
 
     /**
-     * Function to select an SVG. This is used to select an SVG when the user
-     * clicks on it.
+     * Clicking empty sheet deselects.
      */
-    const selectSVG = (id) => {
-        setSelectedSVG(id);
-    }
-
-    /**
-     * Function to handle the click event on the canvas. This is used to deselect
-     * the SVG when the user clicks on the canvas. It is also used to calculate
-     * the grid coordinates of the click event. This is used to draw lines.
-     * 
-     * @param {object} event - The event object.
-     * 
-     * @returns {void}
-     */
-    const handleCanvasClick = (event) => {
+    const handleCanvasClick = () => {
         setSelectedSVG(null);
-        const point = d3.pointer(event);
-        const step = 100
-
-        // Adjust for center of canvas
-        const centerX = canvasDimensions.width / 2;
-        const centerY = canvasDimensions.height / 2;
-
-        // Subtracting half the canvas dimensions to translate the origin to the center
-        const translatedX = point[0] - centerX;
-        const translatedY = point[1] - centerY;
-
-        // Convert to grid coordinates based on `step`
-        const gridX = translatedX / step;
-        const gridY = -translatedY / step;  // Negative to adjust for the flipped SVG y-axis
-
-        // Round off to the nearest integer for grid coordinates
-        const roundedGridX = Math.round(gridX);
-        const roundedGridY = Math.round(gridY);
-
-        // Log the coordinates
     };
 
-    /**
-    * Custom hook for handling the drag and drop functionality of the shapes on the canvas.
-    */
     useCanvasDragAndDrop(canvasRef, addSVG, setSVGs, setLines, handleDragEnd);
 
     /**
-     * Function to handle the mouse down event on the canvas. This is used to draw
-     * lines on the canvas. It is used to set the start position of the line, and
-     * to set the end position of the line when the mouse is released.
-     * 
-     * @param {object} event - The event object.
-     * 
-     * @returns {void}
+     * Start drawing an edge when the pointer goes down on a node.
      */
     const handleMouseDown = (event) => {
-
         if (!event.target.classList.contains('node')) {
             return;
         }
@@ -133,12 +88,7 @@ const Canvas = ({ addSVG, SVGs, setSVGs, step, isDrawing, setIsDrawing, lines, s
     }
 
     /**
-     * Function to handle the mouse move event on the canvas. This is used to draw
-     * lines on the canvas. It is used to set the end position of the line.
-     * 
-     * @param {object} event - The event object.
-     * 
-     * @returns {void}
+     * Follow the pointer with the free end of the edge being drawn.
      */
     const handleMouseMove = (event) => {
         if (!isDrawing) return;
@@ -157,71 +107,65 @@ const Canvas = ({ addSVG, SVGs, setSVGs, step, isDrawing, setIsDrawing, lines, s
     }
 
     /**
-     * Function to handle the mouse up event on the canvas. It is used to set the
-     * isDrawing state to false, which is used to determine whether a line is being
-     * drawn.
-     * 
-     * @param {object} event - The event object.
-     * 
-     * @returns {void}
+     * Finish drawing; open the edge dialog when an edge was being drawn.
      */
-    const handleMouseUp = (event) => {
+    const handleMouseUp = () => {
         setIsDrawing(false);
-        // only set the dialog open if the mouse is released on a node
         if (isDrawing) {
             setIsLineDialogOpen(true);
         }
     }
 
     /**
-     * useEffect hook to handle the key down event. This is used to delete the
-     * selected SVG when the user presses the delete or backspace key.
-     * 
-     * @returns {void}
+     * Delete or Backspace removes the selected atom and every edge attached to
+     * it. Keys typed into a text field are left alone.
      */
     useEffect(() => {
         const handleKeyDown = (e) => {
-            // If it's not the delete or backspace key, do nothing
             if (e.key !== "Delete" && e.key !== "Backspace") return;
-
-            // If no SVG is selected, do nothing
+            const tag = e.target && e.target.tagName;
+            if (tag === "INPUT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable)) return;
             if (!selectedSVG) return;
 
-            // Remove SVG
-            const updatedSVGs = SVGs.filter(svg => svg.id !== selectedSVG);
-            setSVGs(updatedSVGs);
-
-            // Remove lines associated with the SVG
-            const updatedLines = lines.filter(line => line.startNode.svgId !== selectedSVG);
-            setLines(updatedLines);
-
-            // Deselect the SVG
+            e.preventDefault();
+            setSVGs(SVGs.filter(svg => svg.id !== selectedSVG));
+            setLines(lines.filter(line =>
+                !(line.startNode && line.startNode.svgId === selectedSVG) &&
+                !(line.endNode && line.endNode.svgId === selectedSVG)
+            ));
             setSelectedSVG(null);
         };
 
-        // Add event listener on mount
         document.addEventListener("keydown", handleKeyDown);
+        return () => document.removeEventListener("keydown", handleKeyDown);
+    }, [selectedSVG, SVGs, lines, setSVGs, setLines, setSelectedSVG]);
 
-        // Cleanup event listener on unmount
-        return () => {
-            document.removeEventListener("keydown", handleKeyDown);
-        };
-    }, [selectedSVG, SVGs, lines]);
+    /** Atoms joined to the selected atom by an edge stay at full strength. */
+    const connected = new Set();
+    if (selectedSVG) {
+        connected.add(selectedSVG);
+        lines.forEach(line => {
+            const a = line.startNode && line.startNode.svgId;
+            const b = line.endNode && line.endNode.svgId;
+            if (a === selectedSVG && b) connected.add(b);
+            if (b === selectedSVG && a) connected.add(a);
+        });
+    }
 
     return (
-        <Box
-            ref={canvasRef}
-            sx={{
-                position: 'relative',
-                top: 0,
-                left: 0,
-                width: '100%',
-                height: '100%',
-                zIndex: '0',
-                display: 'flex',
-                justifyContent: 'center',
-            }}
-        >
+        <div ref={canvasRef} className="sheet" aria-label="Figure sheet">
+            {SVGs.length === 0 && (
+                <div className="sheet-empty">
+                    <div className="sheet-empty__body">
+                        <h2>Start your flow</h2>
+                        <ol>
+                            <li>Drag an atom from the Atoms list onto the sheet.</li>
+                            <li>Drag from one atom's node to another's to draw an edge, then set its colour, labels and line style.</li>
+                            <li>Drag an edge's handles to bend it. The LaTeX panel updates as you go.</li>
+                        </ol>
+                    </div>
+                </div>
+            )}
             {SVGs.map((SVG, index) => {
                 const step = 100;
                 // Calculate the middle point of each SVG
@@ -243,10 +187,12 @@ const Canvas = ({ addSVG, SVGs, setSVGs, step, isDrawing, setIsDrawing, lines, s
                 return (
                     <ShapeComponent
                     SVG={SVG}
+                    keyLabel={keyFor(index)}
+                    receded={!!selectedSVG && !connected.has(SVG.id)}
                     setSVGs={setSVGs}
                     gridPosition={{ x: roundedGridX, y: roundedGridY }}
                     selected={selectedSVG === SVG.id}
-                    select={selectSVG}
+                    select={setSelectedSVG}
                     setIsDrawing={setIsDrawing}
                     isDrawing={isDrawing}
                     setLines={setLines}
@@ -260,11 +206,11 @@ const Canvas = ({ addSVG, SVGs, setSVGs, step, isDrawing, setIsDrawing, lines, s
                     allNodes={allNodes}
                     setAllNodes={setAllNodes}
                     canvasDimensions={canvasDimensions}
-                    key={`${SVG.id}-${index}`}
+                    key={SVG.id}
                 />
                 )
             })}
-            <Grid height={canvasDimensions.height} width={canvasDimensions.width} zoomLevel={zoomLevel} step={step}/>
+            <Grid height={canvasDimensions.height} width={canvasDimensions.width} zoomLevel={zoomLevel} step={step} showLabels={SVGs.length > 0}/>
             <svg
                 ref={svgRef}
                 style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }}
@@ -273,7 +219,6 @@ const Canvas = ({ addSVG, SVGs, setSVGs, step, isDrawing, setIsDrawing, lines, s
                 onMouseUp={handleMouseUp}
                 onClick={handleCanvasClick}
             >
-
                 <Line
                     lines={lines}
                     setLines={setLines}
@@ -281,9 +226,10 @@ const Canvas = ({ addSVG, SVGs, setSVGs, step, isDrawing, setIsDrawing, lines, s
                     setIsLineDialogOpen={setIsLineDialogOpen}
                     canvasDimensions={canvasDimensions}
                     setSVGs={setSVGs}
+                    selectedSVG={selectedSVG}
                 />
             </svg>
-        </Box>
+        </div>
     );
 }
 

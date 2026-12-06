@@ -30,8 +30,6 @@ import {
  * @returns {string} The LaTeX command for the shape.
  */
 const buildLatexForShape = (shapeType, connectedLines) => {
-    console.log("Raw Connected Lines:", connectedLines);
-    console.log("getLineDetails:", getLineDetails);
 
     /**
      * @array lineDetails
@@ -39,7 +37,6 @@ const buildLatexForShape = (shapeType, connectedLines) => {
      * include the label, color, and line type of the connected lines.
      */
     const lineDetails = connectedLines.map(getLineDetails).filter(detail => {
-        console.warn("Detail:", detail);
         return detail.curvature === 'straight' || detail.curvature === 'curved';
     });
 
@@ -189,8 +186,6 @@ function getConnectedNodeOfSVG(line, SVG) {
         nodes.push(line.endNode);
     }
 
-    console.log('nodes in getConnectedNodeOfSVG', nodes);
-
     return nodes.length === 1 ? nodes[0] : null;
 }
 
@@ -232,24 +227,54 @@ function extractLatexFromAllSVGs(SVGs, lines) {
                 || line.curvature === 'inverted-s-curve'
         )
     );
-    return totalLatexComponents.map(SVG => {
-        console.warn('SVG', SVG)
-        const connectedLines = lines.filter(line => doesLineConnectToSVG(line, SVG) && line.curvature === 'straight' || line.curvature === 'curved');
-        let svgLatexType = parseSVG(SVG, connectedLines);
-        console.warn('svgLatexType', svgLatexType);
-        const connectedNodes = connectedLines.flatMap(line => getConnectedNodeOfSVG(line, SVG));
+    return totalLatexComponents.map(SVG => buildLatexEntry(SVG, lines))
+        .join(';\n'); // This will join all LaTeX commands together with a semi-colon separator.
+}
 
+/**
+ * @function buildLatexEntry
+ * Builds the positioned LaTeX entry for one component (an atom, or an edge
+ * whose curvature exports as its own macro).
+ *
+ * @param {Object} SVG - the component
+ * @param {Array} lines - all lines on the canvas
+ *
+ * @returns {string} the entry, e.g. `(1,-2)*{\afwu {}{}}`
+ */
+function buildLatexEntry(SVG, lines) {
+    const connectedLines = lines.filter(line => doesLineConnectToSVG(line, SVG) && line.curvature === 'straight' || line.curvature === 'curved');
+    let svgLatexType = parseSVG(SVG, connectedLines);
 
-        console.warn('connectedNodes', connectedNodes);
-        console.warn('svgLatexType', svgLatexType);
+    const latexForShape = buildLatexForShape(svgLatexType, connectedLines);
 
-        const latexForShape = buildLatexForShape(svgLatexType, connectedLines);
+    // Commands reach this point both with a leading backslash (the mapping
+    // table and the coloured variants) and without one (the plain variants).
+    // Strip any so exactly one is written.
+    const command = latexForShape.replace(/^\\+/, '');
 
-        // gridCoordinates is an object with x and y properties
-        const coordinates = SVG.gridCoordinates.x + ',' + SVG.gridCoordinates.y;
-        return `(${coordinates})*{\\${latexForShape}}`;
+    // gridCoordinates is an object with x and y properties
+    const coordinates = SVG.gridCoordinates.x + ',' + SVG.gridCoordinates.y;
+    return `(${coordinates})*{\\${command}}`;
+}
 
-    }).join(';\n'); // This will join all LaTeX commands together with a semi-colon separator.
+/**
+ * @function latexEntries
+ * Returns each exported component with its own LaTeX entry, in export order,
+ * so the interface can show exactly which macro every atom produces. The
+ * entries are the same strings exportToLatex joins.
+ *
+ * @param {Array} SVGs - array of SVG objects
+ * @param {Array} lines - array of line objects
+ *
+ * @returns {Array} [{ id, kind: 'atom' | 'edge', shapeType, latex }]
+ */
+export const latexEntries = (SVGs, lines) => {
+    const edgeCurves = ['left-bulge', 'right-bulge', 's-curve', 'inverted-s-curve'];
+    const atoms = SVGs.map(SVG => ({ id: SVG.id, kind: 'atom', shapeType: SVG.shapeType, latex: buildLatexEntry(SVG, lines) }));
+    const edges = lines
+        .filter(line => edgeCurves.includes(line.curvature))
+        .map(line => ({ id: line.id, kind: 'edge', shapeType: line.curvature, latex: buildLatexEntry(line, lines) }));
+    return atoms.concat(edges);
 }
 
 /**
