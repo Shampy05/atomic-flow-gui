@@ -3,7 +3,7 @@
  * reads (`SVGs` and `lines`), in Virginia Lake's \af coordinates.
  */
 
-import { GRID, bezierBulge, classifyCurvature, edgeBezier, toGrid } from "./geometry";
+import { GRID, bezierBulge, bezierPoint, classifyCurvature, edgeBezier, isMarker, isNoStub, snapStep } from "./geometry";
 import { SVG_VARIATION_LOGIC } from "../shapeLogic";
 
 /**
@@ -36,6 +36,10 @@ export const STUB_ENDS = {
         top: [0, 4], topLeft: [-2, 4], topRight: [2, 4],
         bottom: [0, -4], bottomLeft: [-2, -4], bottomRight: [2, -4],
     },
+    openEnd: { top: [0, 0], bottom: [0, 0] }, // no stubs: edges reach the point itself
+    barDown: { top: [0, 0] },
+    barUp: { bottom: [0, 0] },
+    verticalEllipsis: {},
 };
 
 /**
@@ -101,10 +105,33 @@ const worldUnits = (point) => ({
     y: round2(-point.y / GRID * EXPORT_UNITS.y),
 });
 
-/** An atom's position in \af units (y up). */
+/**
+ * An atom's position in \af units (y up), rounded to where it may sit: a grid
+ * point, or a half square for a marker (snapStep).
+ */
 const atomUnits = (atom) => {
-    const grid = toGrid(atom);
-    return { x: grid.x * EXPORT_UNITS.x, y: grid.y * EXPORT_UNITS.y };
+    const step = snapStep(atom.type);
+    const scale = step / GRID;
+    return {
+        x: Math.round(atom.x / step) * scale * EXPORT_UNITS.x + 0,
+        y: Math.round(-atom.y / step) * scale * EXPORT_UNITS.y + 0,
+    };
+};
+
+const round4 = (n) => Math.round(n * 10000) / 10000 + 0;
+
+/**
+ * Which end of an edge prints its labels: the lower atom stub, unless that
+ * end has no stub macro (openEnd/barDown/barUp) or an explicit vertical
+ * segment label position (`top` / `bottom`) was chosen. Returns `null` when
+ * the segment macro (\afvd / \afvu) should print the labels instead.
+ */
+const labelledEndOf = (graph, edge, ends, isSegment) => {
+    if (isSegment && (edge.labelPosition === "top" || edge.labelPosition === "bottom")) return null;
+    const canCarry = [edge.from, edge.to].map(end => !isNoStub(graph.atoms[end.atom].type));
+    if (!canCarry[0] && !canCarry[1]) return null;
+    if (canCarry[0] !== canCarry[1]) return canCarry[0] ? 0 : 1;
+    return lowerEnd(ends, [atomUnits(graph.atoms[edge.from.atom]), atomUnits(graph.atoms[edge.to.atom])]);
 };
 
 /**
@@ -191,27 +218,23 @@ const legWidths = (graph, lines) => {
  * Builds the export pipeline's view of the sheet. All coordinates are \af
  * units (EXPORT_UNITS per grid square, y up).
  *
- * - each atom → { id, shapeType, gridCoordinates, widen? }, where widen is
+ * - each atom (but not markers) → { id, shapeType, gridCoordinates, widen? }, where widen is
  *   { m, n, long } for a coupling or interaction whose legs are widened by
  *   m/n (and lengthened, if long); see legWidths. A long one is placed
  *   LONG_CENTRE_OFFSET towards its legs, so its triangle sits on the atom
  * - each edge → { id, startNode, endNode, labelledEnd, color, leftText,
- *   rightText, type, curvature, ends, bulge, gridCoordinates } where
- *   startNode/endNode are { svgId, type }, `ends` are the two stub ends the
- *   edge joins, `bulge` is how far it bows sideways past them, and
- *   gridCoordinates is their midpoint. Both atoms draw a stub of the edge,
- *   but only `labelledEnd` (the lower one; see lowerEnd) prints its labels,
- *   so each label appears once, as in the manual's figures
- *
- * @param {Object} graph
- *
- * - each frame → { id, gridCoordinates, width, height, background }, its
- *   centre and size in \af units
+ *   rightText, type, labelPosition, curvature, ends, bulge, mid, gridCoordinates }
+ * - each frame → { id, gridCoordinates, width, height, background }
+ * - each expansion → { id, gridCoordinates, halfWidth, height, offset, direction }
  * - each label → { id, gridCoordinates, text, side }
  *
- * @returns {{SVGs: Array, lines: Array, frames: Array, labels: Array}}
+ * @param {Object} graph
+ * @param {Object} [options]
+ * @param {boolean} [options.normalizeOrigin=false] - shift all exported coordinates so the bottom-leftmost item sits at (0,0)
+ *
+ * @returns {{SVGs: Array, lines: Array, frames: Array, expansions: Array, labels: Array}}
  */
-export const toExportModel = (graph) => {
+export const toExportModel = (graph, options = {}) => {
     const drawn = graph.order.edges
         .map(id => ({ id, edge: graph.edges[id] }))
         .map(({ id, edge }) => ({ id, edge, b: edgeBezier(graph, edge) }))
@@ -221,7 +244,8 @@ export const toExportModel = (graph) => {
         endNode: { svgId: edge.to.atom, type: edge.to.port },
     })));
 
-    const SVGs = graph.order.atoms.map(id => {
+    // Markers (open ends) draw nothing in the export; edges still reach them.
+    const SVGs = graph.order.atoms.filter(id => !isMarker(graph.atoms[id].type)).map(id => {
         const atom = graph.atoms[id];
         const SVG = { id, shapeType: atom.type, gridCoordinates: atomUnits(atom) };
         const widen = widths[id];
@@ -229,7 +253,7 @@ export const toExportModel = (graph) => {
             SVG.widen = { m: widen.m, n: widen.n, long: widen.long };
             if (widen.long) {
                 const y = SVG.gridCoordinates.y + widen.legDirection * LONG_CENTRE_OFFSET;
-                SVG.gridCoordinates = { x: SVG.gridCoordinates.x, y: Math.round(y * 10000) / 10000 + 0 };
+                SVG.gridCoordinates = { x: SVG.gridCoordinates.x, y: round4(y) };
             }
         }
         return SVG;
@@ -240,18 +264,26 @@ export const toExportModel = (graph) => {
         const ends = [stubEnd(graph, edge.from, widths), stubEnd(graph, edge.to, widths)];
         const startNode = { svgId: edge.from.atom, type: edge.from.port };
         const endNode = { svgId: edge.to.atom, type: edge.to.port };
+        const curvature = classifyCurvature(edge, b);
+        const isSegment = edge.style !== "dotted"
+            && curvature === "straight"
+            && Math.abs(ends[0].x - ends[1].x) <= 0.01
+            && Math.abs(ends[0].y - ends[1].y) > 0.01;
+        const labelledIdx = labelledEndOf(graph, edge, ends, isSegment);
         lines.push({
             id,
             startNode,
             endNode,
-            labelledEnd: lowerEnd(ends, [atomUnits(graph.atoms[edge.from.atom]), atomUnits(graph.atoms[edge.to.atom])]) === 1 ? endNode : startNode,
+            labelledEnd: labelledIdx === null ? null : (labelledIdx === 1 ? endNode : startNode),
             color: edge.color,
             leftText: edge.leftText,
             rightText: edge.rightText,
             type: edge.style,
-            curvature: classifyCurvature(edge, b),
+            labelPosition: edge.labelPosition || "auto",
+            curvature,
             ends,
             bulge: round2(bezierBulge(b) / GRID * EXPORT_UNITS.x),
+            mid: worldUnits(bezierPoint(b, 0.5)),
             gridCoordinates: { x: round2((ends[0].x + ends[1].x) / 2), y: round2((ends[0].y + ends[1].y) / 2) },
         });
     });
@@ -267,10 +299,56 @@ export const toExportModel = (graph) => {
         };
     });
 
+    const expansions = (graph.order.expansions || []).map(id => {
+        const ex = graph.expansions[id];
+        const midX = (ex.x1 + ex.x2) / 2;
+        const midY = (ex.y1 + ex.y2) / 2;
+        return {
+            id,
+            gridCoordinates: worldUnits({ x: midX, y: midY }),
+            halfWidth: round2((ex.x2 - ex.x1) / 2 / GRID * EXPORT_UNITS.x),
+            height: round2((ex.y2 - ex.y1) / GRID * EXPORT_UNITS.y),
+            offset: round2((ex.apexX - midX) / GRID * EXPORT_UNITS.x),
+            direction: ex.direction === "up" ? "up" : "down",
+        };
+    });
+
     const labels = (graph.order.labels || []).map(id => {
         const label = graph.labels[id];
         return { id, gridCoordinates: worldUnits(label), text: label.text, side: label.side };
     });
 
-    return { SVGs, lines, frames, labels };
+    if (options.normalizeOrigin) {
+        const anchors = [];
+        graph.order.atoms.forEach(id => anchors.push(atomUnits(graph.atoms[id])));
+        (graph.order.frames || []).forEach(id => {
+            const f = graph.frames[id];
+            anchors.push(worldUnits({ x: f.x1, y: f.y2 }));
+        });
+        (graph.order.expansions || []).forEach(id => {
+            const ex = graph.expansions[id];
+            anchors.push(worldUnits({ x: ex.x1, y: ex.y2 }));
+        });
+        labels.forEach(l => { if (l.text.trim()) anchors.push(l.gridCoordinates); });
+
+        if (anchors.length > 0) {
+            const minX = Math.min(...anchors.map(p => p.x));
+            const minY = Math.min(...anchors.map(p => p.y));
+            const shift = (p, fn = round2) => ({ x: fn(p.x - minX), y: fn(p.y - minY) });
+
+            SVGs.forEach(svg => {
+                svg.gridCoordinates = shift(svg.gridCoordinates, svg.widen && svg.widen.long ? round4 : round2);
+            });
+            lines.forEach(line => {
+                line.ends = line.ends.map(p => shift(p));
+                line.mid = shift(line.mid);
+                line.gridCoordinates = shift(line.gridCoordinates);
+            });
+            frames.forEach(frame => { frame.gridCoordinates = shift(frame.gridCoordinates); });
+            expansions.forEach(exp => { exp.gridCoordinates = shift(exp.gridCoordinates); });
+            labels.forEach(label => { label.gridCoordinates = shift(label.gridCoordinates); });
+        }
+    }
+
+    return { SVGs, lines, frames, expansions, labels };
 };

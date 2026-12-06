@@ -3,8 +3,10 @@ import {
     portWorld, nearestPort, occupiedPorts,
     handleToWorld, worldToHandle, edgeBezier, bezierPoint,
     classifyCurvature, snap, toGrid, freeGridPoint, offsetPath,
+    unavailablePorts, portHandleToWorld, worldToPortHandle, UP,
 } from "./geometry";
 import { emptyGraph, createEdge } from "./model";
+import { STUB_ENDS } from "./toExportModel";
 
 const graphWith = (atoms, edges = []) => {
     const graph = emptyGraph();
@@ -38,6 +40,26 @@ describe("ports", () => {
         expect(nearestPort(graph, { x: bottom.x + 30, y: bottom.y }, 10)).toBeNull();
         const occupied = new Set(["b:bottom"]);
         expect(nearestPort(graph, bottom, 10, { occupied })).toBeNull();
+    });
+
+    it("offers only ports that a macro can draw with the ports in use", () => {
+        const dot = { id: "d", type: "circleFilled", x: 0, y: 0 };
+        const up = { id: "u", type: "upwardTriangle", x: 0, y: -200 };
+        const free = (graph, atom) => Object.keys(ATOM_GEOMETRY[atom.type].ports)
+            .filter(port => !unavailablePorts(graph).has(`${atom.id}:${port}`)).sort();
+
+        expect(free(graphWith([dot, up]), dot)).toHaveLength(6);
+
+        // The dot's top is in use: only its bottom legs can join it (\afcud).
+        const topUsed = graphWith([dot, up], [createEdge("e", { atom: "d", port: "top" }, { atom: "u", port: "bottomMiddle" })]);
+        expect(free(topUsed, dot)).toEqual(["bottomLeft", "bottomRight"]);
+        // The triangle's bottom middle (\afau) takes nothing else.
+        expect(free(topUsed, up)).toEqual([]);
+
+        // One top leg in use: the other leg, or the bottom stem (\afcdd).
+        const legUsed = graphWith([dot, up], [createEdge("e", { atom: "d", port: "topLeft" }, { atom: "u", port: "bottomLeft" })]);
+        expect(free(legUsed, dot)).toEqual(["bottom", "topRight"]);
+        expect(free(legUsed, up)).toEqual(["bottomRight", "top"]);
     });
 
     it("lists occupied ports", () => {
@@ -74,14 +96,47 @@ describe("edges", () => {
         expect(end.y).toBeCloseTo(portWorld(b, "bottom").y);
     });
 
-    it("keeps its shape when an atom moves", () => {
-        const edge = { ...createEdge("e", { atom: "a", port: "top" }, { atom: "b", port: "bottom" }), h1: { t: 0.2, n: 0.3 }, h2: { t: 0.8, n: 0.3 } };
+    it("keeps each handle in its own port's frame when an atom moves", () => {
+        const edge = { ...createEdge("e", { atom: "a", port: "top" }, { atom: "b", port: "bottom" }), h1: { t: 0.2, n: 0.3 }, h2: { t: 0.5, n: -0.1 } };
         const before = edgeBezier(graphWith([a, b], [edge]), edge);
         const moved = edgeBezier(graphWith([a, { ...b, x: 500 }], [edge]), edge);
         expect(moved.p3.x - before.p3.x).toBeCloseTo(200);
-        // Same handles relative to the new chord.
-        expect(worldToHandle(moved.p1, moved.p0, moved.p3).n).toBeCloseTo(0.3);
-        expect(worldToHandle(moved.p2, moved.p0, moved.p3).t).toBeCloseTo(0.8);
+        // Moving sideways keeps the span, so h1 stays put and h2 travels with its port.
+        expect(moved.p1).toEqual(before.p1);
+        expect(moved.p2.x - moved.p3.x).toBeCloseTo(before.p2.x - before.p3.x);
+        expect(moved.p2.y - moved.p3.y).toBeCloseTo(before.p2.y - before.p3.y);
+    });
+
+    it("leaves each port the way its leg points", () => {
+        // a's top leaves upwards; b's bottom leaves downwards. Offset sideways,
+        // the default edge is an S whose ends are vertical.
+        const edge = createEdge("e", { atom: "a", port: "top" }, { atom: "b", port: "bottom" });
+        const bez = edgeBezier(graphWith([a, b], [edge]), edge);
+        expect(bez.p1.x).toBeCloseTo(bez.p0.x);
+        expect(bez.p1.y).toBeLessThan(bez.p0.y);
+        expect(bez.p2.x).toBeCloseTo(bez.p3.x);
+        expect(bez.p2.y).toBeGreaterThan(bez.p3.y);
+        // Followed, not bent: the export bridges the stubs as they lie.
+        expect(classifyCurvature(edge, bez)).toBe("straight");
+    });
+
+    it("gives every port a direction that matches its stub in the export", () => {
+        Object.entries(ATOM_GEOMETRY).forEach(([type, geometry]) => {
+            Object.entries(geometry.ports).forEach(([port, p]) => {
+                // Markers and stubless marks (\afbd, \afbu) have no stubs.
+                if (geometry.marker || geometry.noStub) return;
+                // Export y points up, world y down.
+                expect([type, port, p.dir]).toEqual([type, port, -Math.sign(STUB_ENDS[type][port][1])]);
+            });
+        });
+    });
+
+    it("round-trips handles through the port frame", () => {
+        const port = { x: 10, y: 20 };
+        const world = { x: 70, y: -40 };
+        const back = portHandleToWorld(worldToPortHandle(world, port, UP, 150), port, UP, 150);
+        expect(back.x).toBeCloseTo(world.x);
+        expect(back.y).toBeCloseTo(world.y);
     });
 
     it("draws double edges as sampled offset paths", () => {
@@ -89,6 +144,23 @@ describe("edges", () => {
         const d = offsetPath(edgeBezier(graphWith([a, b], [edge]), edge), 4, 8);
         expect(d.startsWith("M")).toBe(true);
         expect(d.split("L")).toHaveLength(9);
+    });
+
+    it("pinches a tapered double edge onto its ports", () => {
+        const edge = createEdge("e", { atom: "a", port: "top" }, { atom: "b", port: "bottom" });
+        const bezier = edgeBezier(graphWith([a, b], [edge]), edge);
+        const points = offsetPath(bezier, 4, 32, 14).slice(1).split("L")
+            .map(s => s.split(",").map(Number));
+        const [first, last] = [points[0], points[points.length - 1]];
+        // Both ends sit on the ports themselves, not 4 units beside them.
+        expect(first[0]).toBeCloseTo(bezier.p0.x);
+        expect(first[1]).toBeCloseTo(bezier.p0.y);
+        expect(last[0]).toBeCloseTo(bezier.p3.x);
+        expect(last[1]).toBeCloseTo(bezier.p3.y);
+        // The middle keeps the full offset.
+        const mid = bezierPoint(bezier, 0.5);
+        const middle = points[Math.floor(points.length / 2)];
+        expect(Math.hypot(middle[0] - mid.x, middle[1] - mid.y)).toBeCloseTo(4);
     });
 });
 

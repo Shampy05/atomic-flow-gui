@@ -79,6 +79,110 @@ export const FramePreview = ({ marquee }) => (
 );
 
 /**
+ * An expansion triangle (\afexpd when apex is at top, \afexpu when apex is at
+ * bottom).
+ *
+ * @param {object} props
+ * @param {object} props.expansion - { id, x1, y1, x2, y2, apexX, direction }
+ * @param {boolean} props.selected
+ *
+ * @returns {JSX.Element}
+ */
+export const ExpansionView = ({ expansion, selected }) => {
+    const up = expansion.direction === "up";
+    const apexY = up ? expansion.y2 : expansion.y1;
+    const baseY = up ? expansion.y1 : expansion.y2;
+    const points = `${expansion.apexX},${apexY} ${expansion.x1},${baseY} ${expansion.x2},${baseY}`;
+    const className = ["expansion", selected && "expansion--selected"].filter(Boolean).join(" ");
+    return (
+        <g className={className}>
+            <polygon className="expansion-shape" points={points} />
+            <polygon className="expansion-hit" points={points} data-expansion={expansion.id} />
+        </g>
+    );
+};
+
+/**
+ * The selected expansion triangle's four bounding-box corner handles and its
+ * circular horizontal apex handle.
+ *
+ * @param {object} props
+ * @param {object} props.expansion
+ * @param {number} props.zoom
+ *
+ * @returns {JSX.Element}
+ */
+export const ExpansionHandles = ({ expansion, zoom }) => {
+    const s = 9 / zoom;
+    const r = 5 / zoom;
+    const apexY = expansion.direction === "up" ? expansion.y2 : expansion.y1;
+    const corners = {
+        nw: [expansion.x1, expansion.y1],
+        ne: [expansion.x2, expansion.y1],
+        sw: [expansion.x1, expansion.y2],
+        se: [expansion.x2, expansion.y2],
+    };
+    return (
+        <g className="expansion-handles">
+            <rect
+                className="expansion-box"
+                x={expansion.x1}
+                y={expansion.y1}
+                width={expansion.x2 - expansion.x1}
+                height={expansion.y2 - expansion.y1}
+            />
+            {Object.entries(corners).map(([corner, [x, y]]) => (
+                <rect
+                    key={corner}
+                    className={`frame-handle frame-handle--${corner}`}
+                    x={x - s / 2}
+                    y={y - s / 2}
+                    width={s}
+                    height={s}
+                    data-expansion-handle={corner}
+                >
+                    <title>Drag to resize the expansion</title>
+                </rect>
+            ))}
+            <circle
+                className="expansion-apex"
+                cx={expansion.apexX}
+                cy={apexY}
+                r={r}
+                data-expansion-apex="true"
+            >
+                <title>Drag horizontally to skew the apex</title>
+            </circle>
+        </g>
+    );
+};
+
+/**
+ * An expansion triangle being drawn with the expansion tool.
+ *
+ * @param {object} props
+ * @param {object} props.marquee - { kind, x1, y1, x2, y2 }
+ *
+ * @returns {JSX.Element}
+ */
+export const ExpansionPreview = ({ marquee }) => {
+    const x1 = Math.min(marquee.x1, marquee.x2);
+    const x2 = Math.max(marquee.x1, marquee.x2);
+    const y1 = Math.min(marquee.y1, marquee.y2);
+    const y2 = Math.max(marquee.y1, marquee.y2);
+    const apexX = (x1 + x2) / 2;
+    const up = marquee.kind === "expansionUp";
+    const apexY = up ? y2 : y1;
+    const baseY = up ? y1 : y2;
+    return (
+        <polygon
+            className="frame-preview"
+            points={`${apexX},${apexY} ${x1},${baseY} ${x2},${baseY}`}
+        />
+    );
+};
+
+/**
  * A free label (\afll or \aflr): its text beside its point. The point is an
  * editing mark; the text prints. A label with no text shows a placeholder.
  *

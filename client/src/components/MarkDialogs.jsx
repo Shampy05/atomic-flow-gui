@@ -135,3 +135,74 @@ export const FrameDialog = ({ isOpen, onClose, onSave, initial }) => {
         </Dialog>
     );
 };
+
+/**
+ * Dialog for an expansion triangle: downward (\afexpd, apex at top) or
+ * upward (\afexpu, apex at bottom), plus an option to re-centre the apex.
+ *
+ * @param {Object} props
+ * @param {boolean} props.isOpen
+ * @param {function} props.onClose
+ * @param {function} props.onSave - receives ({ direction, centreApex })
+ * @param {Object} [props.initial] - the expansion's current { direction }
+ *
+ * @returns {JSX.Element} ExpansionDialog
+ */
+export const ExpansionDialog = ({ isOpen, onClose, onSave, initial }) => {
+    const [direction, setDirection] = useState("down");
+    const [centreApex, setCentreApex] = useState(false);
+    const firstField = useRef(null);
+
+    useEffect(() => {
+        if (isOpen) {
+            setDirection((initial && initial.direction === "up") ? "up" : "down");
+            setCentreApex(false);
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen]);
+
+    const handleSubmit = (event) => {
+        event.preventDefault();
+        onSave({ direction, centreApex });
+        onClose();
+    };
+
+    return (
+        <Dialog
+            open={isOpen}
+            onClose={onClose}
+            PaperProps={{ className: "edge-dialog", elevation: 0 }}
+            TransitionProps={{ onEntered: () => firstField.current && firstField.current.focus() }}
+            aria-labelledby="expansion-dialog-title"
+        >
+            <form onSubmit={handleSubmit}>
+                <h2 id="expansion-dialog-title">Expansion</h2>
+                <p className="edge-dialog__intro">Drag the corners to resize, and the round handle to slide the apex horizontally.</p>
+
+                <fieldset className="fieldset">
+                    <legend>Direction</legend>
+                    <div className="choices">
+                        <label className="choice">
+                            <input ref={firstField} type="radio" name="expansion-dir" value="down" checked={direction === "down"} onChange={() => setDirection("down")} />
+                            <span>Downward <code>\afexpd</code></span>
+                        </label>
+                        <label className="choice">
+                            <input type="radio" name="expansion-dir" value="up" checked={direction === "up"} onChange={() => setDirection("up")} />
+                            <span>Upward <code>\afexpu</code></span>
+                        </label>
+                    </div>
+                </fieldset>
+
+                <label className="check-option">
+                    <input type="checkbox" checked={centreApex} onChange={(e) => setCentreApex(e.target.checked)} />
+                    <span>Centre apex over base</span>
+                </label>
+
+                <div className="dialog-actions">
+                    <button type="button" className="btn" onClick={onClose}>Cancel</button>
+                    <button type="submit" className="btn btn--primary">Save expansion</button>
+                </div>
+            </form>
+        </Dialog>
+    );
+};

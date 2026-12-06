@@ -1,50 +1,72 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Dialog } from "@mui/material";
+import { DVIPS_COLOR_NAMES, isValidLatexColor, resolveLatexColor } from "../../constants";
 
-/** The edge inks the LaTeX export understands, with the colour each prints in. */
+/** Quick ink swatches matching the Virginia Lake manual's primary inks + white leg mask. */
 export const INKS = [
     { value: "black", label: "Black", swatch: "#141414" },
-    { value: "yellow", label: "Yellow", swatch: "#ffff00" },
     { value: "red", label: "Red", swatch: "#ff0000" },
     { value: "green", label: "Green", swatch: "#00a000" },
+    { value: "blue", label: "Blue", swatch: "#0000ff" },
+    { value: "yellow", label: "Yellow", swatch: "#ffff00" },
+    { value: "white", label: "White (mask)", swatch: "#ffffff" },
 ];
 
+const QUICK_INK_KEYS = new Set(INKS.map(i => i.value));
+
 /**
- * Dialog for an edge's properties: its labels on either side, its ink, and
- * whether it is a single or double line. It opens on every new edge (the edge
- * is incomplete until its properties are set) and when an existing edge is
- * edited (double-click, or Enter on the selected edge).
+ * Dialog for an edge's properties: its labels on either side, its ink (quick
+ * swatches or any Xy-pic/dvips colour name), line style (single, double, or
+ * dotted \ellipse_{.} arc), and vertical segment label placement (\afvd/\afvu).
  *
  * @param {Object} props
  * @param {boolean} props.isOpen - Whether the dialog is open
  * @param {function} props.onClose - Callback for when the dialog is closed
- * @param {function} props.onSave - Callback with (color, leftText, rightText, lineType)
- * @param {Object} [props.initial] - The edge's current { color, leftText, rightText, style }
+ * @param {function} props.onSave - Callback with (color, leftText, rightText, lineType, labelPosition)
+ * @param {Object} [props.initial] - The edge's current { color, leftText, rightText, style, labelPosition }
  * @param {boolean} [props.isNew] - Whether the edge was just drawn
  *
  * @returns {JSX.Element} LinePropertiesDialog
  */
 function LinePropertiesDialog({ isOpen, onClose, onSave, initial, isNew = true }) {
     const [color, setColor] = useState('black');
+    const [customColor, setCustomColor] = useState('');
     const [leftText, setLeftText] = useState('');
     const [rightText, setRightText] = useState('');
     const [lineType, setLineType] = useState('single');
+    const [labelPosition, setLabelPosition] = useState('auto');
     const firstField = useRef(null);
 
     // Start from the edge's current properties each time the dialog opens.
     useEffect(() => {
         if (isOpen) {
-            setColor((initial && initial.color) || 'black');
+            const rawColor = (initial && initial.color) || 'black';
+            const lower = rawColor.toLowerCase();
+            if (QUICK_INK_KEYS.has(lower)) {
+                setColor(lower);
+                setCustomColor('');
+            } else {
+                setColor('custom');
+                setCustomColor(resolveLatexColor(rawColor).latex);
+            }
             setLeftText((initial && initial.leftText) || '');
             setRightText((initial && initial.rightText) || '');
             setLineType((initial && initial.style) || 'single');
+            setLabelPosition((initial && initial.labelPosition) || 'auto');
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen]);
 
+    const trimmedCustom = customColor.trim();
+    const customInvalid = color === 'custom' && trimmedCustom !== '' && !isValidLatexColor(trimmedCustom);
+
     const handleSubmit = (event) => {
         event.preventDefault();
-        onSave(color, leftText, rightText, lineType);
+        if (customInvalid) return;
+        const resolvedColor = color === 'custom'
+            ? (trimmedCustom ? resolveLatexColor(trimmedCustom).latex : 'black')
+            : color;
+        onSave(resolvedColor, leftText, rightText, lineType, labelPosition);
         onClose();
     };
 
@@ -58,7 +80,7 @@ function LinePropertiesDialog({ isOpen, onClose, onSave, initial, isNew = true }
         >
             <form onSubmit={handleSubmit}>
                 <h2 id="edge-dialog-title">Edge properties</h2>
-                <p className="edge-dialog__intro">Labels go into the macro exactly as typed. Wrap anything longer than one character in braces, for example <code>{"{\\bar a}"}</code>.</p>
+                <p className="edge-dialog__intro">Multi-character labels like <code>{"\\bar a"}</code> are braced automatically on export.</p>
 
                 <div className="field-pair">
                     <label className="field">
@@ -80,7 +102,30 @@ function LinePropertiesDialog({ isOpen, onClose, onSave, initial, isNew = true }
                                 <span><i className="swatch" style={{ background: ink.swatch }} />{ink.label}</span>
                             </label>
                         ))}
+                        <label className="choice">
+                            <input type="radio" name="edge-ink" value="custom" checked={color === 'custom'} onChange={() => setColor('custom')} />
+                            <span>dvips / custom</span>
+                        </label>
                     </div>
+                    {color === 'custom' && (
+                        <div className="custom-color-row">
+                            <label className="field">
+                                <span className="field__label">Xy-pic / dvips colour name</span>
+                                <input
+                                    list="dvips-colors"
+                                    value={customColor}
+                                    onChange={(e) => setCustomColor(e.target.value)}
+                                    placeholder="e.g. Periwinkle"
+                                    autoComplete="off"
+                                    spellCheck="false"
+                                />
+                                <datalist id="dvips-colors">
+                                    {DVIPS_COLOR_NAMES.map(name => <option key={name} value={name} />)}
+                                </datalist>
+                            </label>
+                            {customInvalid && <p className="latex__error">Use letters and digits only (e.g. Periwinkle).</p>}
+                        </div>
+                    )}
                 </fieldset>
 
                 <fieldset className="fieldset">
@@ -94,12 +139,36 @@ function LinePropertiesDialog({ isOpen, onClose, onSave, initial, isNew = true }
                             <input type="radio" name="edge-line" value="double" checked={lineType === 'double'} onChange={() => setLineType('double')} />
                             <span>Double</span>
                         </label>
+                        <label className="choice">
+                            <input type="radio" name="edge-line" value="dotted" checked={lineType === 'dotted'} onChange={() => setLineType('dotted')} />
+                            <span>Dotted arc</span>
+                        </label>
                     </div>
                 </fieldset>
 
+                {lineType !== 'dotted' && (
+                    <fieldset className="fieldset">
+                        <legend>Vertical label position</legend>
+                        <div className="choices">
+                            <label className="choice">
+                                <input type="radio" name="edge-label-pos" value="auto" checked={labelPosition === 'auto'} onChange={() => setLabelPosition('auto')} />
+                                <span>Auto</span>
+                            </label>
+                            <label className="choice">
+                                <input type="radio" name="edge-label-pos" value="top" checked={labelPosition === 'top'} onChange={() => setLabelPosition('top')} />
+                                <span>Top <code>\afvd</code></span>
+                            </label>
+                            <label className="choice">
+                                <input type="radio" name="edge-label-pos" value="bottom" checked={labelPosition === 'bottom'} onChange={() => setLabelPosition('bottom')} />
+                                <span>Bottom <code>\afvu</code></span>
+                            </label>
+                        </div>
+                    </fieldset>
+                )}
+
                 <div className="dialog-actions">
                     <button type="button" className="btn" onClick={onClose}>{isNew ? "Keep defaults" : "Cancel"}</button>
-                    <button type="submit" className="btn btn--primary">Save edge</button>
+                    <button type="submit" className="btn btn--primary" disabled={customInvalid}>Save edge</button>
                 </div>
             </form>
         </Dialog>

@@ -1,4 +1,4 @@
-import { NODE_TYPES, SHAPE_TYPES, KNOWN_COLORS, DEFAULT_COLOR } from "../constants";
+import { resolveLatexColor, DEFAULT_COLOR } from "../constants";
 
 /**
  * @function getLineDetails
@@ -15,8 +15,12 @@ export const getLineDetails = (line) => {
     const label = getLineLabels(line);
     let color = "";
 
-    if (line.color && KNOWN_COLORS.includes(line.color.toLowerCase()) && line.color.toLowerCase() !== DEFAULT_COLOR) {
-        color = `{${line.color.charAt(0).toUpperCase() + line.color.slice(1)}}`;
+    const rawColor = (line.color || "").trim();
+    if (rawColor && rawColor.toLowerCase() !== DEFAULT_COLOR) {
+        const resolved = resolveLatexColor(rawColor);
+        if (resolved.latex !== "Black") {
+            color = `{${resolved.latex}}`;
+        }
     }
 
     const curvature = line.curvature ? line.curvature : "straight";
@@ -38,10 +42,26 @@ export const getLineDetails = (line) => {
 export const getLineLabels = (line) => `${labelArg(line.leftText)}${labelArg(line.rightText)}`;
 
 /**
+ * Checks whether `text` is already wrapped in a single outer pair of matching
+ * braces (`{...}`), so typing `{\bar a}` doesn't get double-braced.
+ */
+const isSingleBraced = (text) => {
+    if (!text.startsWith("{") || !text.endsWith("}")) return false;
+    let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === "{") depth++;
+        else if (text[i] === "}") depth--;
+        if (depth === 0 && i < text.length - 1) return false;
+    }
+    return depth === 0;
+};
+
+/**
  * @function labelArg
  * One label as a macro argument. A single letter or digit goes in bare, as in
  * the manual (\\afwu ab); anything longer is braced, since TeX would otherwise
- * read only its first token (\\bar a must be {\\bar a}). No text is {}.
+ * read only its first token (\\bar a must be {\\bar a}). Already-braced values
+ * are kept as is; no text is {}.
  *
  * @param {string} [text]
  *
@@ -50,7 +70,8 @@ export const getLineLabels = (line) => `${labelArg(line.leftText)}${labelArg(lin
 export const labelArg = (text) => {
     const trimmed = (text || "").trim();
     if (!trimmed) return "{}";
-    return /^[A-Za-z0-9]$/.test(trimmed) ? trimmed : `{${trimmed}}`;
+    if (/^[A-Za-z0-9]$/.test(trimmed) || isSingleBraced(trimmed)) return trimmed;
+    return `{${trimmed}}`;
 };
 
 /**

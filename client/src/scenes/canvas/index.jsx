@@ -3,10 +3,14 @@ import { useDrop } from "react-dnd";
 import AtomView from "../../components/Sheet/AtomView";
 import EdgeView, { EdgeHandles } from "../../components/Sheet/EdgeView";
 import GridLayer from "../../components/Sheet/GridLayer";
-import { FrameView, FrameHandles, FramePreview, LabelView } from "../../components/Sheet/MarkViews";
+import {
+    FrameView, FrameHandles, FramePreview,
+    ExpansionView, ExpansionHandles, ExpansionPreview,
+    LabelView,
+} from "../../components/Sheet/MarkViews";
 import { isEmptyGraph } from "../../graph/model";
 import useSheetPointer from "../../components/Sheet/useSheetPointer";
-import { edgeBezier, occupiedPorts } from "../../graph/geometry";
+import { bezierPath, draftBezier, edgeBezier, isCompactMark, isMarker, occupiedPorts, portDirection, unavailablePorts } from "../../graph/geometry";
 import { keyFor } from "../../constants/atoms";
 
 /** Zoom limits. */
@@ -113,6 +117,20 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
     drop(sheetRef);
 
     const occupied = useMemo(() => occupiedPorts(graph), [graph]);
+    const unavailable = useMemo(() => unavailablePorts(graph), [graph]);
+
+    /** Compact marks draw (and take clicks) above atoms: they sit on stub ends, inside an atom's area. */
+    const drawOrder = useMemo(() => {
+        const compact = (id) => isCompactMark(graph.atoms[id].type);
+        return [...graph.order.atoms.filter(id => !compact(id)), ...graph.order.atoms.filter(compact)];
+    }, [graph]);
+
+    /** Key letters count exported atoms only (not markers), matching the index. */
+    const keys = useMemo(() => {
+        const byId = {};
+        graph.order.atoms.filter(id => !isMarker(graph.atoms[id].type)).forEach((id, index) => { byId[id] = keyFor(index); });
+        return byId;
+    }, [graph]);
 
     /** Atoms joined to the selected atom by an edge stay at full strength. */
     const selectedAtom = selection && selection.kind === "atom" ? selection.id : null;
@@ -129,13 +147,19 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
     const selectedBezier = selectedEdge && edgeBezier(graph, selectedEdge);
 
     const selectedFrame = selection && selection.kind === "frame" ? graph.frames[selection.id] : null;
+    const selectedExpansion = selection && selection.kind === "expansion" ? (graph.expansions || {})[selection.id] : null;
 
     const onDoubleClick = (e) => {
-        const markEl = e.target.closest && e.target.closest("[data-label], [data-frame]");
+        const markEl = e.target.closest && e.target.closest("[data-label], [data-frame], [data-expansion]");
         if (markEl) {
-            const kind = markEl.hasAttribute("data-label") ? "label" : "frame";
+            const kind = markEl.hasAttribute("data-label")
+                ? "label"
+                : markEl.hasAttribute("data-frame")
+                    ? "frame"
+                    : "expansion";
             const id = markEl.getAttribute(`data-${kind}`);
-            if ((kind === "label" ? graph.labels : graph.frames)[id]) onEditMark(kind, id);
+            const map = kind === "label" ? graph.labels : kind === "frame" ? graph.frames : (graph.expansions || {});
+            if (map[id]) onEditMark(kind, id);
             return;
         }
         const edgeEl = e.target.closest && e.target.closest("[data-edge]");
@@ -176,6 +200,15 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
                         <FrameView key={id} frame={graph.frames[id]} selected={selectedFrame === graph.frames[id]} />
                     ))}
                 </g>
+                <g className="expansions">
+                    {(graph.order.expansions || []).map(id => (
+                        <ExpansionView
+                            key={id}
+                            expansion={graph.expansions[id]}
+                            selected={selectedExpansion === graph.expansions[id]}
+                        />
+                    ))}
+                </g>
                 <g className="edges">
                     {graph.order.edges.map(id => {
                         const edge = graph.edges[id];
@@ -194,14 +227,15 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
                     })}
                 </g>
                 <g className="atoms">
-                    {graph.order.atoms.map((id, index) => (
+                    {drawOrder.map(id => (
                         <AtomView
                             key={id}
                             atom={graph.atoms[id]}
-                            keyLabel={keyFor(index)}
+                            keyLabel={keys[id] || null}
                             selected={selectedAtom === id}
                             receded={!!selectedAtom && !connected.has(id)}
                             occupied={occupied}
+                            unavailable={unavailable}
                             drawing={drawing}
                         />
                     ))}
@@ -211,10 +245,21 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
                         <LabelView key={id} label={graph.labels[id]} selected={!!selection && selection.kind === "label" && selection.id === id} />
                     ))}
                 </g>
-                {marquee && <FramePreview marquee={marquee} />}
+                {marquee && (marquee.kind === "expansionDown" || marquee.kind === "expansionUp"
+                    ? <ExpansionPreview marquee={marquee} />
+                    : <FramePreview marquee={marquee} />)}
                 {selectedFrame && <FrameHandles frame={selectedFrame} zoom={zoom} />}
+                {selectedExpansion && <ExpansionHandles expansion={selectedExpansion} zoom={zoom} />}
                 {drawing && (
-                    <line className="edge-preview" x1={drawing.origin.x} y1={drawing.origin.y} x2={drawing.to.x} y2={drawing.to.y} />
+                    <path
+                        className="edge-preview"
+                        d={bezierPath(draftBezier(
+                            drawing.origin,
+                            portDirection(graph.atoms[drawing.from.atom], drawing.from.port),
+                            drawing.to,
+                            drawing.target && portDirection(graph.atoms[drawing.target.atom], drawing.target.port),
+                        ))}
+                    />
                 )}
                 {selectedBezier && <EdgeHandles bezier={selectedBezier} zoom={zoom} />}
             </svg>

@@ -41,7 +41,7 @@ describe("graphReducer", () => {
             { type: "addEdge", id: "e", from: { atom: "a", port: "top" }, to: { atom: "b", port: "bottom" } },
             { type: "removeAtom", id: "b" },
         ]);
-        expect(graph.order).toEqual({ atoms: ["a"], edges: [], frames: [], labels: [] });
+        expect(graph.order).toEqual({ atoms: ["a"], edges: [], frames: [], expansions: [], labels: [] });
         expect(graph.edges).toEqual({});
     });
 
@@ -161,5 +161,59 @@ describe("frames and labels", () => {
         expect(graph.order.labels).toEqual(["l"]);
         graph = reduceAll(emptyGraph(), [{ type: "addLabel", id: "l", x: 0, y: 0 }, { type: "clear" }]);
         expect(graph).toEqual(emptyGraph());
+    });
+});
+
+describe("expansions and vertical inversion", () => {
+    it("adds, resizes, clamps apex, flips and removes an expansion", () => {
+        let graph = reduceAll(emptyGraph(), [
+            { type: "addExpansion", id: "ex", x1: 200, y1: 100, x2: 0, y2: 0, direction: "up" },
+        ]);
+        expect(graph.expansions.ex).toEqual({ id: "ex", x1: 0, y1: 0, x2: 200, y2: 100, apexX: 100, direction: "up" });
+
+        // Apex is clamped inside [x1, x2].
+        graph = graphReducer(graph, { type: "setExpansion", id: "ex", apexX: 500 });
+        expect(graph.expansions.ex.apexX).toBe(200);
+
+        // Single-expansion flip toggles direction.
+        graph = graphReducer(graph, { type: "flipVertical", id: "ex" });
+        expect(graph.expansions.ex.direction).toBe("down");
+
+        graph = graphReducer(graph, { type: "removeExpansion", id: "ex" });
+        expect(graph.order.expansions).toEqual([]);
+    });
+
+    it("flips a single atom in place and remaps its attached ports", () => {
+        let graph = reduceAll(twoAtoms(), [
+            { type: "addEdge", id: "e", from: { atom: "a", port: "top" }, to: { atom: "b", port: "bottom" } },
+            { type: "flipVertical", id: "a" },
+        ]);
+        expect(graph.atoms.a.type).toBe("downwardTriangle");
+        expect(graph.edges.e.from).toEqual({ atom: "a", port: "bottom" });
+        expect(graph.edges.e.to).toEqual({ atom: "b", port: "bottom" });
+    });
+
+    it("inverts the entire sheet vertically while keeping grid alignment", () => {
+        let graph = reduceAll(emptyGraph(), [
+            { type: "addAtom", id: "u", atomType: "upwardTriangle", x: 0, y: 0 },
+            { type: "addAtom", id: "o1", atomType: "openEnd", x: 100, y: -100 },
+            { type: "addAtom", id: "o2", atomType: "openEnd", x: 100, y: 100 },
+            { type: "addEdge", id: "e1", from: { atom: "u", port: "top" }, to: { atom: "o1", port: "bottom" } },
+            { type: "addEdge", id: "e2", from: { atom: "o1", port: "bottom" }, to: { atom: "o2", port: "top" } },
+            { type: "setEdgeProps", id: "e2", props: { labelPosition: "top", leftText: "a" } },
+            { type: "addFrame", id: "f", x1: -50, y1: -100, x2: 50, y2: -25 },
+            { type: "addExpansion", id: "ex", x1: -50, y1: -100, x2: 50, y2: 0, direction: "down" },
+            { type: "addLabel", id: "l", x: 25, y: -50, text: "x" },
+        ]);
+        graph = graphReducer(graph, { type: "flipVertical" });
+        expect(graph.atoms.u).toMatchObject({ type: "downwardTriangle", x: 0, y: 0 });
+        expect(graph.atoms.o1.y).toBe(100);
+        expect(graph.atoms.o2.y).toBe(-100);
+        expect(graph.edges.e1.from).toEqual({ atom: "u", port: "bottom" });
+        expect(graph.edges.e1.to).toEqual({ atom: "o1", port: "top" });
+        expect(graph.edges.e2.labelPosition).toBe("bottom");
+        expect(graph.frames.f).toMatchObject({ y1: 25, y2: 100 });
+        expect(graph.expansions.ex).toMatchObject({ y1: 0, y2: 100, direction: "up" });
+        expect(graph.labels.l.y).toBe(50);
     });
 });

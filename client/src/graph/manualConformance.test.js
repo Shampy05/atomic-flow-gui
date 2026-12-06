@@ -5,7 +5,7 @@
 import { toExportModel } from "./toExportModel";
 import { graphReducer } from "./reducer";
 import { emptyGraph } from "./model";
-import { latexEntries } from "../latexExportLogic";
+import { exportToLatex, latexEntries, exportRequirements } from "../latexExportLogic";
 
 /**
  * Builds a sheet and returns each atom's LaTeX entry by atom id.
@@ -219,5 +219,159 @@ describe("widened atoms (x and X)", () => {
             [["bl", "c", "bottomLeft", "l", "top"], ["br", "c", "bottomRight", "r", "top"]]
         );
         expect(dot.c).toBe("\\afcudnx {}{}{}{}61");
+    });
+});
+
+describe("open ends and dotted arcs", () => {
+    // \af units to world: 4 across and 8 up per 100-unit square, y down.
+    const at = (x, y) => ({ x: x * 25, y: -y * 12.5 });
+
+    /**
+     * A traced flow: an \afcud and an \afcdd joined leg to leg, their free
+     * stems and legs ending in open ends, a free line on the left, and two
+     * dotted arcs closing the loop. Placed as drawn on the sheet, with the
+     * dots on grid points: the same figure as
+     *   (10,12)*{\afcud..}; (6,4)*{\afcdd..}; (4,12)*{\afv8}; (12,4)*{\afv8};
+     *   (0,8)*{\afv{16}}; ...; (0,16);(4,16),{\ellipse_{.}}; (12,0);(0,0),{\ellipse_{.}}
+     * moved 2 across and 4 up.
+     */
+    it("exports a traced flow: stems to open ends, free lines, and \\ellipse arcs", () => {
+        const atoms = {
+            u: ["circleFilled", 12, 16], d: ["circleFilled", 8, 8],
+            uTop: ["openEnd", 12, 20], uLeg: ["openEnd", 14, 4],
+            dBottom: ["openEnd", 8, 4], dLeg: ["openEnd", 6, 20],
+            lineTop: ["openEnd", 2, 20], lineBottom: ["openEnd", 2, 4],
+        };
+        const edges = [
+            ["join", "u", "bottomLeft", "d", "topRight"],
+            ["uStem", "u", "top", "uTop", "bottom"],
+            ["uLegLine", "u", "bottomRight", "uLeg", "top"],
+            ["dStem", "d", "bottom", "dBottom", "top"],
+            ["dLegLine", "d", "topLeft", "dLeg", "bottom"],
+            ["free", "lineTop", "bottom", "lineBottom", "top"],
+            ["arcTop", "lineTop", "top", "dLeg", "top", "dotted"],
+            ["arcBottom", "uLeg", "bottom", "lineBottom", "bottom", "dotted"],
+        ];
+        const labels = [["1", 2, "left"], ["2", 6, "right"], ["3", 10, "left"], ["4", 14, "right"]];
+
+        let graph = emptyGraph();
+        Object.entries(atoms).forEach(([id, [atomType, x, y]]) => {
+            graph = graphReducer(graph, { type: "addAtom", id, atomType, ...at(x, y) });
+        });
+        edges.forEach(([id, a, pa, b, pb, style]) => {
+            graph = graphReducer(graph, { type: "addEdge", id, from: { atom: a, port: pa }, to: { atom: b, port: pb } });
+            if (style) graph = graphReducer(graph, { type: "setEdgeProps", id, props: { style } });
+        });
+        labels.forEach(([text, x, side]) => {
+            graph = graphReducer(graph, { type: "addLabel", id: `l${text}`, ...at(x, 12), text, side });
+        });
+
+        const { SVGs, lines, frames, labels: marks } = toExportModel(graph);
+        expect(exportToLatex(SVGs, lines, { frames, labels: marks })).toBe([
+            "\\af{",
+            "(12,16)*{\\afcud {}{}{}{}{}{}};",
+            "(8,8)*{\\afcdd {}{}{}{}{}{}};",
+            "(14,8)*{\\afv 8};",
+            "(6,16)*{\\afv 8};",
+            "(2,12)*{\\afv {16}};",
+            "(2,20);(6,20),{\\ellipse_{.}};",
+            "(14,4);(2,4),{\\ellipse_{.}};",
+            "(2,12)*{\\afll{1}};",
+            "(6,12)*{\\aflr{2}};",
+            "(10,12)*{\\afll{3}};",
+            "(14,12)*{\\aflr{4}}}",
+        ].join("\n"));
+    });
+
+    it("prints an edge's labels on its atom end, never on an open end", () => {
+        let graph = emptyGraph();
+        graph = graphReducer(graph, { type: "addAtom", id: "u", atomType: "upwardTriangle", x: 0, y: 0 });
+        graph = graphReducer(graph, { type: "addAtom", id: "o", atomType: "openEnd", x: 0, y: 150 });
+        graph = graphReducer(graph, { type: "addEdge", id: "e", from: { atom: "u", port: "bottomMiddle" }, to: { atom: "o", port: "top" } });
+        graph = graphReducer(graph, { type: "setEdgeProps", id: "e", props: { leftText: "a" } });
+        const { lines } = toExportModel(graph);
+        expect(lines[0].labelledEnd.svgId).toBe("u");
+    });
+});
+
+describe("labelled vertical segments, extended colours, wrappers and Section 6 marks", () => {
+    const at = (x, y) => ({ x: x * 25, y: -y * 12.5 });
+
+    it("exports labelled free vertical wires as \\afvd / \\afvu / \\afVd / \\afVu (manual pp. 28, 30-31)", () => {
+        let graph = emptyGraph();
+        graph = graphReducer(graph, { type: "addAtom", id: "t", atomType: "openEnd", ...at(0, 12) });
+        graph = graphReducer(graph, { type: "addAtom", id: "b", atomType: "openEnd", ...at(0, 0) });
+        graph = graphReducer(graph, { type: "addEdge", id: "e", from: { atom: "t", port: "bottom" }, to: { atom: "b", port: "top" } });
+        graph = graphReducer(graph, { type: "setEdgeProps", id: "e", props: { leftText: "a", rightText: "{\\bar a}" } });
+
+        let model = toExportModel(graph);
+        expect(latexEntries(model.SVGs, model.lines, model).map(e => e.latex)).toEqual([
+            "(0,6)*{\\afvd {12}a{\\bar a}}",
+        ]);
+
+        graph = graphReducer(graph, {
+            type: "setEdgeProps",
+            id: "e",
+            props: { style: "double", color: "blue", labelPosition: "bottom" },
+        });
+        model = toExportModel(graph);
+        expect(latexEntries(model.SVGs, model.lines, model).map(e => e.latex)).toEqual([
+            "(0,6)*{\\afVuc {12}a{\\bar a}{Blue}}",
+        ]);
+    });
+
+    it("supports Blue, white masking, and dvips colours with exact casing (manual pp. 21, 31-33)", () => {
+        const out = exportOf(
+            [["i", "downwardCurvedLine", 0, 0], ["l", "circleFilled", -100, 0], ["r", "circleFilled", 100, 0]],
+            [
+                ["le", "i", "left", "l", "top", { color: "white" }],
+                ["re", "i", "right", "r", "top", { color: "Periwinkle" }],
+            ]
+        );
+        expect(out.i).toBe("\\afidxc {}{}{}{}21{white}{Periwinkle}");
+
+        const rgb = exportOf(
+            [["u", "upwardTriangle", 0, 0], ["t", "circleFilled", 0, -100], ["l", "circleFilled", -100, 0], ["r", "circleFilled", 100, 0]],
+            [
+                ["bl", "u", "bottomLeft", "l", "top", { color: "red" }],
+                ["br", "u", "bottomRight", "r", "top", { color: "green" }],
+                ["top", "u", "top", "t", "bottom", { color: "blue" }],
+            ]
+        );
+        expect(rgb.u).toBe("\\afcuxc {}{}{}{}{}{}21{Red}{Green}{Blue}");
+    });
+
+    it("exports \\afbd, \\afbu, \\afvdj, and \\afexpu / \\afexpd (manual pp. 28, 30)", () => {
+        let graph = emptyGraph();
+        graph = graphReducer(graph, { type: "addAtom", id: "bu", atomType: "barUp", ...at(0, 8) });
+        graph = graphReducer(graph, { type: "addAtom", id: "bd", atomType: "barDown", ...at(0, 0) });
+        graph = graphReducer(graph, { type: "addAtom", id: "dots", atomType: "verticalEllipsis", ...at(4, 4) });
+        graph = graphReducer(graph, { type: "addEdge", id: "w", from: { atom: "bu", port: "bottom" }, to: { atom: "bd", port: "top" } });
+        graph = graphReducer(graph, { type: "setEdgeProps", id: "w", props: { leftText: "a" } });
+        graph = graphReducer(graph, { type: "addExpansion", id: "eu", x1: 0, y1: -50, x2: 250, y2: 0, apexX: 175, direction: "up" });
+        graph = graphReducer(graph, { type: "addExpansion", id: "ed", x1: 0, y1: -25, x2: 400, y2: 0, apexX: 325, direction: "down" });
+
+        const model = toExportModel(graph);
+        const tex = exportToLatex(model.SVGs, model.lines, model);
+        expect(tex).toContain("\\afexpu 542");
+        expect(tex).toContain("\\afexpd 825");
+        expect(tex).toContain("(0,8)*{\\afbu}");
+        expect(tex).toContain("(0,0)*{\\afbd}");
+        expect(tex).toContain("(4,4)*{\\afvdj}");
+        expect(tex).toContain("(0,4)*{\\afvd 8a{}}");
+    });
+
+    it("applies wrappers, \\afunit scaling, origin normalisation, and arc requirement hints", () => {
+        let graph = emptyGraph();
+        graph = graphReducer(graph, { type: "addAtom", id: "o1", atomType: "openEnd", ...at(4, 8) });
+        graph = graphReducer(graph, { type: "addAtom", id: "o2", atomType: "openEnd", ...at(8, 8) });
+        graph = graphReducer(graph, { type: "addEdge", id: "arc", from: { atom: "o1", port: "top" }, to: { atom: "o2", port: "top" } });
+        graph = graphReducer(graph, { type: "setEdgeProps", id: "arc", props: { style: "dotted" } });
+
+        const model = toExportModel(graph, { normalizeOrigin: true });
+        const entries = latexEntries(model.SVGs, model.lines, model);
+        expect(exportRequirements(entries)).toEqual({ needsArc: true });
+        expect(exportToLatex(model.SVGs, model.lines, model, { wrapper: "lower", scale: 0.8 }))
+            .toBe("{\\afunit=0.008pt\\afsetparams\n\\aflower{\\af{\n(0,0);(4,0),{\\ellipse_{.}}}}}");
     });
 });

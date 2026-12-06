@@ -14,6 +14,8 @@ describe("toExportModel", () => {
             expect(Object.keys(STUB_ENDS[type]).sort()).toEqual(Object.keys(ports).sort());
             Object.entries(ports).forEach(([port, local]) => {
                 const [x, y] = STUB_ENDS[type][port];
+                // Markers and stubless marks reach the point itself: no stub.
+                if (ATOM_GEOMETRY[type].marker || ATOM_GEOMETRY[type].noStub) return expect([x, y]).toEqual([0, 0]);
                 // Sheet y points down, \\af y up.
                 expect([type, port, Math.sign(y)]).toEqual([type, port, -Math.sign(local.y - LOCAL_SIZE / 2)]);
                 if (x !== 0) expect([type, port, Math.sign(x)]).toEqual([type, port, Math.sign(local.x - LOCAL_SIZE / 2)]);
@@ -306,6 +308,38 @@ describe("frames and labels", () => {
             ["atom", "(0,0)*{\\afd}"],
             ["label", "(1,6)*{\\afll{\\bar\\beta}}"],
             ["label", "(-2,-2)*{\\aflr{\\gamma}}"],
+        ]);
+    });
+
+    it("exports expansions before atoms and normalises origin when requested", () => {
+        const graph = build([
+            { type: "addAtom", id: "a", atomType: "circleFilled", x: 200, y: -200 },
+            { type: "addExpansion", id: "ex", x1: 100, y1: -200, x2: 300, y2: -100, apexX: 250, direction: "down" },
+        ]);
+        expect(entriesOf(graph)).toEqual([
+            ["expansion", "(8,12)*{\\afexpd 482}"],
+            ["atom", "(8,16)*{\\afd}"],
+        ]);
+
+        const normalized = toExportModel(graph, { normalizeOrigin: true });
+        expect(latexEntries(normalized.SVGs, normalized.lines, normalized).map(e => e.latex)).toEqual([
+            "(4,4)*{\\afexpd 482}",
+            "(4,8)*{\\afd}",
+        ]);
+    });
+
+    it("suppresses stub labels when explicit vertical labelPosition is set", () => {
+        const graph = build([
+            { type: "addAtom", id: "a", atomType: "upwardTriangle", x: 0, y: 0 },
+            { type: "addAtom", id: "b", atomType: "downwardTriangle", x: 0, y: -300 },
+            { type: "addEdge", id: "e", from: { atom: "a", port: "top" }, to: { atom: "b", port: "bottom" } },
+            { type: "setEdgeProps", id: "e", props: { leftText: "a", rightText: "b", labelPosition: "top" } },
+        ]);
+        const model = toExportModel(graph);
+        expect(latexEntries(model.SVGs, model.lines, model).map(e => e.latex)).toEqual([
+            "(0,0)*{\\afwu {}{}}",
+            "(0,24)*{\\afwd {}{}}",
+            "(0,12)*{\\afvd {16}ab}",
         ]);
     });
 });

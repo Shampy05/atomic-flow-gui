@@ -56,6 +56,9 @@ export const SHAPE_TYPES = {
     UPWARD_CURVED_LINE: 'upwardCurvedLine',
     DOWNWARD_CURVED_LINE: 'downwardCurvedLine',
     CIRCLE : 'circleFilled',
+    BAR_DOWN: 'barDown',
+    BAR_UP: 'barUp',
+    VERTICAL_ELLIPSIS: 'verticalEllipsis',
     RIGHT_BULGE: 'right-bulge',
     LEFT_BULGE: 'left-bulge',
     S_CURVE: 's-curve',
@@ -64,9 +67,62 @@ export const SHAPE_TYPES = {
 };
 
 /**
- * @constant {Object} KNOWN_COLORS - array containing all the known colors.
+ * @constant {Object} LATEX_COLORS - canonical LaTeX/Xy-pic colour names and
+ * canvas swatch hexes, keyed by lowercase name. Includes the primary inks,
+ * white (for masking legs on wide arcs), and dvips names used in the manual.
  */
-export const KNOWN_COLORS = ["red", "yellow", "green"];
+export const LATEX_COLORS = {
+    black: { latex: "Black", swatch: "#141414" },
+    red: { latex: "Red", swatch: "#ff0000" },
+    green: { latex: "Green", swatch: "#00a000" },
+    blue: { latex: "Blue", swatch: "#0000ff" },
+    yellow: { latex: "Yellow", swatch: "#ffff00" },
+    white: { latex: "white", swatch: "#ffffff" },
+    rawsienna: { latex: "RawSienna", swatch: "#8c3b19" },
+    rubinered: { latex: "RubineRed", swatch: "#ed017d" },
+    periwinkle: { latex: "Periwinkle", swatch: "#7977b8" },
+    yelloworange: { latex: "YellowOrange", swatch: "#faa21a" },
+    olivegreen: { latex: "OliveGreen", swatch: "#3c8031" },
+    limegreen: { latex: "LimeGreen", swatch: "#8dc73e" },
+    processblue: { latex: "ProcessBlue", swatch: "#00b0f0" },
+    aquamarine: { latex: "Aquamarine", swatch: "#00b5be" },
+    lavender: { latex: "Lavender", swatch: "#f49ec4" },
+    springgreen: { latex: "SpringGreen", swatch: "#c6dc67" },
+    darkorchid: { latex: "DarkOrchid", swatch: "#a4538a" },
+};
+
+/** @constant {Array} KNOWN_COLORS - non-default colour keys supported out of the box. */
+export const KNOWN_COLORS = Object.keys(LATEX_COLORS).filter(key => key !== "black");
+
+/** @constant {Array<string>} DVIPS_COLOR_NAMES - curated dvips/Xy-pic colour presets from the manual. */
+export const DVIPS_COLOR_NAMES = Object.values(LATEX_COLORS)
+    .map(c => c.latex)
+    .filter(name => !["Black", "Red", "Green", "Blue", "Yellow", "white"].includes(name));
+
+/**
+ * Checks whether a string is a safe bare LaTeX colour identifier (no braces or
+ * control characters).
+ *
+ * @param {string} name
+ * @returns {boolean}
+ */
+export const isValidLatexColor = (name) => typeof name === "string" && /^[A-Za-z][A-Za-z0-9]*$/.test(name.trim());
+
+/**
+ * Resolves a colour name to its canonical LaTeX colour name (or preserves exact
+ * casing for valid custom Xy-pic/dvips colour names), and its canvas hex swatch.
+ *
+ * @param {string} [color]
+ * @returns {{ latex: string, swatch: string, isMask: boolean }}
+ */
+export const resolveLatexColor = (color) => {
+    const raw = (color || "").trim();
+    if (!raw) return { latex: "Black", swatch: LATEX_COLORS.black.swatch, isMask: false };
+    const known = LATEX_COLORS[raw.toLowerCase()];
+    if (known) return { ...known, isMask: known.latex === "white" };
+    if (isValidLatexColor(raw)) return { latex: raw, swatch: "#3a403c", isMask: false };
+    return { latex: "Black", swatch: LATEX_COLORS.black.swatch, isMask: false };
+};
 
 /**
  * @constant {string} DEFAULT_COLOR - default color of the shapes.

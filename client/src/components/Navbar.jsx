@@ -1,21 +1,23 @@
 import React, { useEffect, useRef, useState } from "react";
-import { IconGrid, IconKeyboard, IconMinus, IconPlus, Wordmark } from "./Glyphs";
+import { IconFlipVertical, IconGrid, IconKeyboard, IconMinus, IconPlus, Wordmark } from "./Glyphs";
 
 /**
  * Top bar of the editor: product name, a summary of the sheet, grid alignment,
- * zoom, and the keyboard shortcut reference.
+ * vertical inversion, zoom, and the keyboard shortcut reference.
  *
  * @param {object} props
  * @param {number} props.atomCount - number of atoms on the sheet
  * @param {number} props.edgeCount - number of edges on the sheet
+ * @param {boolean} props.isEmpty - whether the sheet has any items at all
  * @param {number} props.zoomLevel - current zoom factor (1 = 100%)
  * @param {function} props.onZoomIn
  * @param {function} props.onZoomOut
  * @param {function} props.onSnapToGrid - aligns every placed atom to the nearest grid point
+ * @param {function} props.onFlipVertical - flips the selected atom/expansion, or inverts the whole sheet
  *
  * @returns {JSX.Element} Navbar
  */
-const Navbar = ({ atomCount, edgeCount, zoomLevel, onZoomIn, onZoomOut, onSnapToGrid }) => {
+const Navbar = ({ atomCount, edgeCount, isEmpty, zoomLevel, onZoomIn, onZoomOut, onSnapToGrid, onFlipVertical }) => {
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
     const shortcutsRef = useRef(null);
 
@@ -50,6 +52,10 @@ const Navbar = ({ atomCount, edgeCount, zoomLevel, onZoomIn, onZoomOut, onSnapTo
                     title="Move every atom to the nearest grid point">
                     <IconGrid />Align to grid
                 </button>
+                <button type="button" className="btn" onClick={onFlipVertical} disabled={isEmpty}
+                    title="Flip the selected atom or invert the whole sheet vertically (V)">
+                    <IconFlipVertical />Invert vertically
+                </button>
             </div>
             <div className="topbar__group" role="group" aria-label="Zoom">
                 <button type="button" className="btn btn--icon" onClick={onZoomOut} aria-label="Zoom out"><IconMinus /></button>
@@ -69,6 +75,8 @@ const Navbar = ({ atomCount, edgeCount, zoomLevel, onZoomIn, onZoomOut, onSnapTo
                             <dt><kbd>Delete</kbd> <kbd>⌫</kbd></dt><dd>Remove the selected edge, or the selected atom and its edges</dd>
                             <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move the selected atom one grid square</dd>
                             <dt><kbd>Alt</kbd> + drag</dt><dd>Move an atom off the grid</dd>
+                            <dt><kbd>F</kbd></dt><dd>Arm the frame tool</dd>
+                            <dt><kbd>V</kbd></dt><dd>Flip the selected atom/expansion, or invert the sheet vertically</dd>
                             <dt><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd></dt><dd>Undo and redo (Ctrl on Windows and Linux)</dd>
                             <dt><kbd>Esc</kbd></dt><dd>Deselect, or cancel a drag</dd>
                             <dt><kbd>C</kbd></dt><dd>Copy the LaTeX</dd>
