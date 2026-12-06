@@ -132,6 +132,29 @@ export const validateGraph = (data) => {
 };
 
 /**
+ * Serialises a graph as formatted JSON for saving to a `.json` file.
+ *
+ * @param {Object} graph
+ * @returns {string}
+ */
+export const serializeGraph = (graph) => JSON.stringify(graph, null, 2);
+
+/**
+ * Parses and validates JSON text from a `.json` sheet file. Returns `null`
+ * if the text isn't valid JSON or doesn't match the Atomic Builder schema.
+ *
+ * @param {string} raw
+ * @returns {Object|null}
+ */
+export const parseGraph = (raw) => {
+    try {
+        return validateGraph(JSON.parse(raw));
+    } catch (err) {
+        return null;
+    }
+};
+
+/**
  * Reads the saved sheet.
  *
  * @param {Storage} [storage] - defaults to window.localStorage

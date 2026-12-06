@@ -7,7 +7,7 @@ import {
     emptyGraph, createEdge, isEmptyGraph, normaliseRect, clampApex,
     EDGE_DEFAULTS, LABEL_DEFAULTS, EXPANSION_DIRECTIONS,
 } from "./model";
-import { isAtomType, snapAtom, snapStep, GRID, VERTICAL_DUAL_ATOM, VERTICAL_DUAL_PORT } from "./geometry";
+import { isAtomType, snapAtom, snapStep, GRID, VERTICAL_DUAL_ATOM, VERTICAL_DUAL_PORT, DEFAULT_HANDLES } from "./geometry";
 
 const without = (list, id) => list.filter(item => item !== id);
 
@@ -117,6 +117,119 @@ const removeSelection = (graph, items = []) => {
             frames: (graph.order.frames || []).filter(id => frames[id]),
             expansions: (graph.order.expansions || []).filter(id => expansions[id]),
             labels: (graph.order.labels || []).filter(id => labels[id]),
+        },
+    };
+};
+
+/**
+ * Duplicates every item in `items` (`[{ kind, id }]`), along with any edge
+ * whose endpoints are both inside the duplicated atoms, shifting all clones by
+ * `(dx, dy)` in one atomic reducer step. `idMap` supplies fresh ids keyed by
+ * kind (`{ atom: { oldId: newId }, ... }`).
+ */
+const duplicateSelection = (graph, items = [], idMap = {}, dx = GRID, dy = GRID) => {
+    if (!Array.isArray(items) || items.length === 0 || !Number.isFinite(dx) || !Number.isFinite(dy)) return graph;
+    const pickSet = (kind) => new Set(items.filter(i => i && i.kind === kind).map(i => i.id));
+    const uniqueId = (existing, suggested, base) => {
+        if (suggested && !existing[suggested]) return suggested;
+        let n = 1;
+        while (existing[`${base}_copy_${n}`]) n += 1;
+        return `${base}_copy_${n}`;
+    };
+
+    const srcAtoms = pickSet("atom");
+    const srcFrames = pickSet("frame");
+    const srcExps = pickSet("expansion");
+    const srcLabels = pickSet("label");
+
+    let changed = false;
+    const atoms = { ...graph.atoms };
+    const newAtomOrder = [];
+    const clonedAtomId = {};
+    (graph.order.atoms || []).forEach(id => {
+        if (!srcAtoms.has(id) || !graph.atoms[id]) return;
+        const a = graph.atoms[id];
+        const nextId = uniqueId(atoms, (idMap.atom || {})[id], id);
+        atoms[nextId] = { ...a, id: nextId, x: a.x + dx, y: a.y + dy };
+        clonedAtomId[id] = nextId;
+        newAtomOrder.push(nextId);
+        changed = true;
+    });
+
+    const edges = { ...graph.edges };
+    const newEdgeOrder = [];
+    (graph.order.edges || []).forEach(id => {
+        const edge = graph.edges[id];
+        if (!edge) return;
+        const fromId = clonedAtomId[edge.from.atom];
+        const toId = clonedAtomId[edge.to.atom];
+        if (!fromId || !toId) return;
+        const nextId = uniqueId(edges, (idMap.edge || {})[id], id);
+        edges[nextId] = {
+            ...edge,
+            id: nextId,
+            from: { atom: fromId, port: edge.from.port },
+            to: { atom: toId, port: edge.to.port },
+            h1: { ...edge.h1 },
+            h2: { ...edge.h2 },
+        };
+        newEdgeOrder.push(nextId);
+        changed = true;
+    });
+
+    const frames = { ...(graph.frames || {}) };
+    const newFrameOrder = [];
+    (graph.order.frames || []).forEach(id => {
+        if (!srcFrames.has(id) || !frames[id]) return;
+        const f = frames[id];
+        const nextId = uniqueId(frames, (idMap.frame || {})[id], id);
+        frames[nextId] = { ...f, id: nextId, x1: f.x1 + dx, y1: f.y1 + dy, x2: f.x2 + dx, y2: f.y2 + dy };
+        newFrameOrder.push(nextId);
+        changed = true;
+    });
+
+    const expansions = { ...(graph.expansions || {}) };
+    const newExpOrder = [];
+    (graph.order.expansions || []).forEach(id => {
+        if (!srcExps.has(id) || !expansions[id]) return;
+        const ex = expansions[id];
+        const nextId = uniqueId(expansions, (idMap.expansion || {})[id], id);
+        expansions[nextId] = {
+            ...ex,
+            id: nextId,
+            x1: ex.x1 + dx, y1: ex.y1 + dy,
+            x2: ex.x2 + dx, y2: ex.y2 + dy,
+            apexX: ex.apexX + dx,
+        };
+        newExpOrder.push(nextId);
+        changed = true;
+    });
+
+    const labels = { ...(graph.labels || {}) };
+    const newLabelOrder = [];
+    (graph.order.labels || []).forEach(id => {
+        if (!srcLabels.has(id) || !labels[id]) return;
+        const l = labels[id];
+        const nextId = uniqueId(labels, (idMap.label || {})[id], id);
+        labels[nextId] = { ...l, id: nextId, x: l.x + dx, y: l.y + dy };
+        newLabelOrder.push(nextId);
+        changed = true;
+    });
+
+    if (!changed) return graph;
+    return {
+        ...graph,
+        atoms,
+        edges,
+        frames,
+        expansions,
+        labels,
+        order: {
+            atoms: [...graph.order.atoms, ...newAtomOrder],
+            edges: [...graph.order.edges, ...newEdgeOrder],
+            frames: [...(graph.order.frames || []), ...newFrameOrder],
+            expansions: [...(graph.order.expansions || []), ...newExpOrder],
+            labels: [...(graph.order.labels || []), ...newLabelOrder],
         },
     };
 };
@@ -367,6 +480,10 @@ export const graphReducer = (graph, action) => {
             Object.keys(EDGE_DEFAULTS).forEach(key => {
                 if (action.props[key] !== undefined) props[key] = action.props[key];
             });
+            if (action.props.straighten) {
+                props.h1 = { ...DEFAULT_HANDLES.h1 };
+                props.h2 = { ...DEFAULT_HANDLES.h2 };
+            }
             return { ...graph, edges: { ...graph.edges, [edge.id]: { ...edge, ...props } } };
         }
 
@@ -448,6 +565,9 @@ export const graphReducer = (graph, action) => {
 
         case "removeSelection":
             return removeSelection(graph, action.items);
+
+        case "duplicateSelection":
+            return duplicateSelection(graph, action.items, action.idMap, action.dx, action.dy);
 
         case "flipVertical":
             return flipVertical(graph, action.id, action.items);

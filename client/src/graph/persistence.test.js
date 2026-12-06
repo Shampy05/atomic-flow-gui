@@ -1,4 +1,4 @@
-import { loadGraph, saveGraph, validateGraph, STORAGE_KEY } from "./persistence";
+import { loadGraph, saveGraph, validateGraph, serializeGraph, parseGraph, STORAGE_KEY } from "./persistence";
 import { graphReducer } from "./reducer";
 import { emptyGraph } from "./model";
 import { DEFAULT_HANDLES, edgeBezier, edgeEndpoints, handleToWorld } from "./geometry";
@@ -116,5 +116,12 @@ describe("persistence", () => {
         ].reduce(graphReducer, emptyGraph());
         saveGraph(graph, storage);
         expect(loadGraph(storage)).toEqual(graph);
+    });
+
+    it("serialises and parses exported JSON files, rejecting invalid files", () => {
+        const graph = sample();
+        expect(parseGraph(serializeGraph(graph))).toEqual(graph);
+        expect(parseGraph("{not json")).toBeNull();
+        expect(parseGraph(JSON.stringify({ hello: "world" }))).toBeNull();
     });
 });

@@ -36,20 +36,27 @@ const clampZoom = (z) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
  * @param {function} props.onEditMark - (kind, id) opens a frame's or label's dialog
  * @param {string|null} props.tool - 'frame' or 'frameShaded' while the frame tool is armed
  * @param {function} props.onFrameDrawn - called with a new frame's id
+ * @param {function} [props.onViewportResize] - notified with `{ width, height }` when the sheet resizes
  *
  * @returns {JSX.Element} Canvas
  */
-const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAtom, onEditEdge, onEditMark, tool, onFrameDrawn }) => {
+const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAtom, onEditEdge, onEditMark, tool, onFrameDrawn, onViewportResize }) => {
     const sheetRef = useRef(null);
     const svgRef = useRef(null);
     const [size, setSize] = useState({ width: 0, height: 0 });
     const { zoom, pan } = view;
+    const resizeRef = useRef(onViewportResize);
+    resizeRef.current = onViewportResize;
 
     /** Track the sheet's size; the view is centred on `pan` whatever it is. */
     useEffect(() => {
         const el = sheetRef.current;
         if (!el) return undefined;
-        const measure = () => setSize({ width: el.clientWidth, height: el.clientHeight });
+        const measure = () => {
+            const next = { width: el.clientWidth, height: el.clientHeight };
+            setSize(next);
+            if (resizeRef.current) resizeRef.current(next);
+        };
         measure();
         if (typeof ResizeObserver === "undefined") {
             window.addEventListener("resize", measure);

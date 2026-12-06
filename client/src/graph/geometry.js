@@ -841,3 +841,90 @@ export const itemsInRect = (graph, rawRect) => {
 
     return hits;
 };
+
+/**
+ * Picks a grid-aligned offset `(dx, dy)` for duplicating `atomIds` so none of
+ * the cloned full-grid atoms land directly on top of an existing atom.
+ *
+ * @param {Object} graph
+ * @param {Array<string>} atomIds
+ *
+ * @returns {{dx: number, dy: number}}
+ */
+export const duplicateOffset = (graph, atomIds = []) => {
+    const moving = atomIds
+        .map(id => graph.atoms[id])
+        .filter(a => a && snapStep(a.type) === GRID)
+        .map(snap);
+    if (moving.length === 0) return { dx: GRID, dy: GRID };
+
+    const taken = new Set(
+        Object.values(graph.atoms)
+            .filter(a => snapStep(a.type) === GRID)
+            .map(a => {
+                const s = snap(a);
+                return `${s.x},${s.y}`;
+            })
+    );
+
+    const candidates = [{ dx: GRID, dy: GRID }, { dx: GRID, dy: 0 }, { dx: 0, dy: GRID }];
+    for (let ring = 2; ring <= 6; ring++) {
+        candidates.push({ dx: ring * GRID, dy: GRID }, { dx: GRID, dy: ring * GRID }, { dx: ring * GRID, dy: 0 });
+    }
+    const found = candidates.find(({ dx, dy }) =>
+        moving.every(a => !taken.has(`${a.x + dx},${a.y + dy}`))
+    );
+    return found || { dx: GRID, dy: GRID };
+};
+
+/**
+ * Axis-aligned bounding box around every placed atom, edge curve, frame,
+ * expansion and label in world units, or `null` when the sheet is empty.
+ *
+ * @param {Object} graph
+ *
+ * @returns {{x1:number, y1:number, x2:number, y2:number, width:number, height:number, cx:number, cy:number}|null}
+ */
+export const graphBounds = (graph) => {
+    let x1 = Infinity;
+    let y1 = Infinity;
+    let x2 = -Infinity;
+    let y2 = -Infinity;
+    const expand = (minX, minY, maxX, maxY) => {
+        if (minX < x1) x1 = minX;
+        if (minY < y1) y1 = minY;
+        if (maxX > x2) x2 = maxX;
+        if (maxY > y2) y2 = maxY;
+    };
+
+    Object.values(graph.atoms || {}).forEach(a => {
+        const half = isCompactMark(a.type) ? 18 : 56;
+        expand(a.x - half, a.y - half, a.x + half, a.y + half);
+    });
+    Object.values(graph.frames || {}).forEach(f => expand(f.x1, f.y1, f.x2, f.y2));
+    Object.values(graph.expansions || {}).forEach(ex => expand(ex.x1, ex.y1, ex.x2, ex.y2));
+    Object.values(graph.labels || {}).forEach(l => {
+        const left = l.side !== "right";
+        const width = Math.max(24, (l.text || "label").length * 9 + 8);
+        expand(left ? l.x - 7 - width : l.x - 6, l.y - 13, left ? l.x + 6 : l.x + 7 + width, l.y + 13);
+    });
+    Object.values(graph.edges || {}).forEach(edge => {
+        const b = edgeBezier(graph, edge);
+        if (!b) return;
+        const xs = [b.p0.x, b.p1.x, b.p2.x, b.p3.x];
+        const ys = [b.p0.y, b.p1.y, b.p2.y, b.p3.y];
+        expand(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+    });
+
+    if (!Number.isFinite(x1)) return null;
+    return {
+        x1,
+        y1,
+        x2,
+        y2,
+        width: Math.max(1, x2 - x1),
+        height: Math.max(1, y2 - y1),
+        cx: (x1 + x2) / 2,
+        cy: (y1 + y2) / 2,
+    };
+};

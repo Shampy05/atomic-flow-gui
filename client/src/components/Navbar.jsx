@@ -12,12 +12,13 @@ import { IconFlipVertical, IconGrid, IconKeyboard, IconMinus, IconPlus, Wordmark
  * @param {number} props.zoomLevel - current zoom factor (1 = 100%)
  * @param {function} props.onZoomIn
  * @param {function} props.onZoomOut
+ * @param {function} props.onResetZoom - fits the sheet or resets zoom to 100%
  * @param {function} props.onSnapToGrid - aligns every placed atom to the nearest grid point
  * @param {function} props.onFlipVertical - flips the selected atom/expansion, or inverts the whole sheet
  *
  * @returns {JSX.Element} Navbar
  */
-const Navbar = ({ atomCount, edgeCount, isEmpty, zoomLevel, onZoomIn, onZoomOut, onSnapToGrid, onFlipVertical }) => {
+const Navbar = ({ atomCount, edgeCount, isEmpty, zoomLevel, onZoomIn, onZoomOut, onResetZoom, onSnapToGrid, onFlipVertical }) => {
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
     const shortcutsRef = useRef(null);
 
@@ -59,7 +60,16 @@ const Navbar = ({ atomCount, edgeCount, isEmpty, zoomLevel, onZoomIn, onZoomOut,
             </div>
             <div className="topbar__group" role="group" aria-label="Zoom">
                 <button type="button" className="btn btn--icon" onClick={onZoomOut} aria-label="Zoom out"><IconMinus /></button>
-                <span className="btn zoom-readout" aria-live="polite">{Math.round(zoomLevel * 100)}%</span>
+                <button
+                    type="button"
+                    className="btn zoom-readout"
+                    onClick={onResetZoom}
+                    aria-live="polite"
+                    aria-label={`Zoom ${Math.round(zoomLevel * 100)}%. Fit sheet and reset zoom`}
+                    title="Fit sheet and reset zoom (⌘0)"
+                >
+                    {Math.round(zoomLevel * 100)}%
+                </button>
                 <button type="button" className="btn btn--icon" onClick={onZoomIn} aria-label="Zoom in"><IconPlus /></button>
             </div>
             <div className="shortcuts" ref={shortcutsRef}>
@@ -74,6 +84,8 @@ const Navbar = ({ atomCount, edgeCount, isEmpty, zoomLevel, onZoomIn, onZoomOut,
                             <dt><kbd>Drag</kbd></dt><dd>Select items in a box (<kbd>Shift</kbd> to add)</dd>
                             <dt><kbd>Space</kbd> + drag</dt><dd>Pan the sheet (or two-finger scroll)</dd>
                             <dt><kbd>⌘A</kbd></dt><dd>Select all items on the sheet</dd>
+                            <dt><kbd>⌘D</kbd></dt><dd>Duplicate the selection</dd>
+                            <dt><kbd>⌘0</kbd></dt><dd>Fit sheet and reset zoom</dd>
                             <dt><kbd>Enter</kbd></dt><dd>Add the focused atom to the centre of the view, or edit the selected edge</dd>
                             <dt><kbd>Delete</kbd> <kbd>⌫</kbd></dt><dd>Remove all selected items (and attached edges)</dd>
                             <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move the selection one grid square</dd>

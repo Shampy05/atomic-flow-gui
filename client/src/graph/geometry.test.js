@@ -3,7 +3,8 @@ import {
     portWorld, nearestPort, occupiedPorts,
     handleToWorld, worldToHandle, edgeBezier, bezierPoint,
     classifyCurvature, snap, toGrid, freeGridPoint, offsetPath,
-    unavailablePorts, portHandleToWorld, worldToPortHandle, itemsInRect, UP,
+    unavailablePorts, portHandleToWorld, worldToPortHandle, itemsInRect,
+    duplicateOffset, graphBounds, UP,
 } from "./geometry";
 import { emptyGraph, createEdge } from "./model";
 import { STUB_ENDS } from "./toExportModel";
@@ -266,5 +267,27 @@ describe("itemsInRect", () => {
         // Crossing only an edge's curve selects that edge.
         const edgeOnlyHits = itemsInRect(graph, { x1: -10, y1: -110, x2: 10, y2: -90 });
         expect(edgeOnlyHits).toEqual([{ kind: "edge", id: "e" }]);
+    });
+});
+
+describe("duplicateOffset and graphBounds", () => {
+    it("skips offsets where duplicated atoms would land on occupied grid points", () => {
+        const graph = graphWith([
+            { id: "a", type: "upwardTriangle", x: 0, y: 0 },
+            { id: "blocker", type: "circleFilled", x: GRID, y: GRID },
+        ]);
+        expect(duplicateOffset(graph, ["a"])).toEqual({ dx: GRID, dy: 0 });
+    });
+
+    it("computes bounding box and centre across placed items", () => {
+        expect(graphBounds(emptyGraph())).toBeNull();
+        const graph = graphWith([
+            { id: "a", type: "upwardTriangle", x: 0, y: 0 },
+            { id: "b", type: "downwardTriangle", x: 200, y: 0 },
+        ]);
+        const bounds = graphBounds(graph);
+        expect(bounds.cx).toBe(100);
+        expect(bounds.cy).toBe(0);
+        expect(bounds.width).toBeGreaterThan(200);
     });
 });

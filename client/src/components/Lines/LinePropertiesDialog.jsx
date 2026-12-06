@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Dialog } from "@mui/material";
 import { DVIPS_COLOR_NAMES, isValidLatexColor, resolveLatexColor } from "../../constants";
+import { DEFAULT_HANDLES, STRAIGHT_TOLERANCE } from "../../graph/geometry";
 
 /** Quick ink swatches matching the Virginia Lake manual's primary inks + white leg mask. */
 export const INKS = [
@@ -22,8 +23,8 @@ const QUICK_INK_KEYS = new Set(INKS.map(i => i.value));
  * @param {Object} props
  * @param {boolean} props.isOpen - Whether the dialog is open
  * @param {function} props.onClose - Callback for when the dialog is closed
- * @param {function} props.onSave - Callback with (color, leftText, rightText, lineType, labelPosition)
- * @param {Object} [props.initial] - The edge's current { color, leftText, rightText, style, labelPosition }
+ * @param {function} props.onSave - Callback with (color, leftText, rightText, lineType, labelPosition, straighten)
+ * @param {Object} [props.initial] - The edge's current { color, leftText, rightText, style, labelPosition, h1, h2 }
  * @param {boolean} [props.isNew] - Whether the edge was just drawn
  *
  * @returns {JSX.Element} LinePropertiesDialog
@@ -35,7 +36,13 @@ function LinePropertiesDialog({ isOpen, onClose, onSave, initial, isNew = true }
     const [rightText, setRightText] = useState('');
     const [lineType, setLineType] = useState('single');
     const [labelPosition, setLabelPosition] = useState('auto');
+    const [straighten, setStraighten] = useState(false);
     const firstField = useRef(null);
+
+    const isBent = !!(initial && (
+        (initial.h1 && (Math.abs(initial.h1.n) > STRAIGHT_TOLERANCE || Math.abs(initial.h1.t - DEFAULT_HANDLES.h1.t) > 0.01))
+        || (initial.h2 && (Math.abs(initial.h2.n) > STRAIGHT_TOLERANCE || Math.abs(initial.h2.t - DEFAULT_HANDLES.h2.t) > 0.01))
+    ));
 
     // Start from the edge's current properties each time the dialog opens.
     useEffect(() => {
@@ -53,12 +60,16 @@ function LinePropertiesDialog({ isOpen, onClose, onSave, initial, isNew = true }
             setRightText((initial && initial.rightText) || '');
             setLineType((initial && initial.style) || 'single');
             setLabelPosition((initial && initial.labelPosition) || 'auto');
+            setStraighten(false);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen]);
 
     const trimmedCustom = customColor.trim();
     const customInvalid = color === 'custom' && trimmedCustom !== '' && !isValidLatexColor(trimmedCustom);
+    const customPreview = color === 'custom' && trimmedCustom !== '' && !customInvalid
+        ? resolveLatexColor(trimmedCustom)
+        : null;
 
     const handleSubmit = (event) => {
         event.preventDefault();
@@ -66,7 +77,7 @@ function LinePropertiesDialog({ isOpen, onClose, onSave, initial, isNew = true }
         const resolvedColor = color === 'custom'
             ? (trimmedCustom ? resolveLatexColor(trimmedCustom).latex : 'black')
             : color;
-        onSave(resolvedColor, leftText, rightText, lineType, labelPosition);
+        onSave(resolvedColor, leftText, rightText, lineType, labelPosition, straighten);
         onClose();
     };
 
@@ -111,14 +122,21 @@ function LinePropertiesDialog({ isOpen, onClose, onSave, initial, isNew = true }
                         <div className="custom-color-row">
                             <label className="field">
                                 <span className="field__label">Xy-pic / dvips colour name</span>
-                                <input
-                                    list="dvips-colors"
-                                    value={customColor}
-                                    onChange={(e) => setCustomColor(e.target.value)}
-                                    placeholder="e.g. Periwinkle"
-                                    autoComplete="off"
-                                    spellCheck="false"
-                                />
+                                <span className="custom-color-input">
+                                    <i
+                                        className="swatch"
+                                        style={{ background: customPreview ? customPreview.swatch : "transparent" }}
+                                        aria-hidden="true"
+                                    />
+                                    <input
+                                        list="dvips-colors"
+                                        value={customColor}
+                                        onChange={(e) => setCustomColor(e.target.value)}
+                                        placeholder="e.g. Periwinkle"
+                                        autoComplete="off"
+                                        spellCheck="false"
+                                    />
+                                </span>
                                 <datalist id="dvips-colors">
                                     {DVIPS_COLOR_NAMES.map(name => <option key={name} value={name} />)}
                                 </datalist>
@@ -164,6 +182,13 @@ function LinePropertiesDialog({ isOpen, onClose, onSave, initial, isNew = true }
                             </label>
                         </div>
                     </fieldset>
+                )}
+
+                {isBent && lineType !== 'dotted' && (
+                    <label className="check-option">
+                        <input type="checkbox" checked={straighten} onChange={(e) => setStraighten(e.target.checked)} />
+                        <span>Straighten curve (reset control handles)</span>
+                    </label>
                 )}
 
                 <div className="dialog-actions">

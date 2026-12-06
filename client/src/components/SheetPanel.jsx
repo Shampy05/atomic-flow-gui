@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { ATOM_NAMES, keyFor } from "../constants/atoms";
 import { Dot, IconCheck, IconCopy, IconSliders } from "./Glyphs";
 
@@ -34,9 +34,13 @@ const SCALE_OPTIONS = [
  * @param {string} props.latex - the full exported LaTeX
  * @param {Array<{kind:string, id:string}>} props.selection - the selected items
  * @param {function} props.onSelect - receives the next selection array
+ * @param {function} [props.onEditItem] - opens the properties dialog for an edge or mark
  * @param {'idle'|'copied'|'stale'|'error'} props.copyState
  * @param {function} props.onCopy - copies the LaTeX
  * @param {function} props.onClear - removes every atom, edge and mark
+ * @param {function} props.onExportJson - downloads the sheet as a .json file
+ * @param {function} props.onImportJson - receives a chosen .json File to load
+ * @param {string|null} [props.importError] - validation message when an opened file fails
  * @param {object} props.exportOptions - { normalizeOrigin, wrapper, scale }
  * @param {function} props.onChangeExportOptions - receives partial exportOptions updates
  * @param {{ needsArc: boolean }} props.requirements - preamble hints for the current sheet
@@ -44,11 +48,13 @@ const SCALE_OPTIONS = [
  * @returns {JSX.Element} SheetPanel
  */
 const SheetPanel = ({
-    entries, latex, selection, onSelect, copyState, onCopy, onClear,
+    entries, latex, selection, onSelect, onEditItem, copyState, onCopy, onClear,
+    onExportJson, onImportJson, importError,
     exportOptions, onChangeExportOptions, requirements,
 }) => {
     const [confirmingClear, setConfirmingClear] = useState(false);
     const [optionsOpen, setOptionsOpen] = useState(false);
+    const fileInputRef = useRef(null);
     const isEmpty = entries.length === 0;
     const atomCount = entries.filter(entry => entry.kind === "atom").length;
     let atomIndex = 0;
@@ -80,7 +86,6 @@ const SheetPanel = ({
                             const name = ATOM_NAMES[entry.shapeType] || entry.shapeType;
                             // Key letters count atoms only, matching the marks on the sheet.
                             const key = entry.kind === "atom" ? keyFor(atomIndex++) : "—";
-                            const selectable = entry.kind !== "edge";
                             const pressed = selection.some(item => item.kind === entry.kind && item.id === entry.id);
                             const toggleRow = (e) => {
                                 if (e.shiftKey || e.metaKey || e.ctrlKey) {
@@ -90,6 +95,9 @@ const SheetPanel = ({
                                 } else {
                                     onSelect(pressed && selection.length === 1 ? [] : [{ kind: entry.kind, id: entry.id }]);
                                 }
+                            };
+                            const editRow = () => {
+                                if (onEditItem && entry.kind !== "atom") onEditItem(entry);
                             };
                             const content = (
                                 <>
@@ -102,18 +110,15 @@ const SheetPanel = ({
                             );
                             return (
                                 <li key={entry.id || index}>
-                                    {selectable ? (
-                                        <button
-                                            type="button"
-                                            className="index-row"
-                                            aria-pressed={pressed}
-                                            onClick={toggleRow}
-                                        >
-                                            {content}
-                                        </button>
-                                    ) : (
-                                        <div className="index-row index-row--static">{content}</div>
-                                    )}
+                                    <button
+                                        type="button"
+                                        className="index-row"
+                                        aria-pressed={pressed}
+                                        onClick={toggleRow}
+                                        onDoubleClick={editRow}
+                                    >
+                                        {content}
+                                    </button>
                                 </li>
                             );
                         })}
@@ -208,9 +213,35 @@ const SheetPanel = ({
                         </div>
                     </>
                 ) : (
-                    <div className="clear">
-                        <button type="button" className="btn btn--danger" onClick={() => setConfirmingClear(true)} disabled={isEmpty}>Clear sheet</button>
-                    </div>
+                    <>
+                        <div className="sheet-file">
+                            <button type="button" className="btn" onClick={onExportJson} disabled={isEmpty}>
+                                Save JSON
+                            </button>
+                            <button
+                                type="button"
+                                className="btn"
+                                onClick={() => fileInputRef.current && fileInputRef.current.click()}
+                            >
+                                Open JSON
+                            </button>
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                accept=".json,application/json"
+                                hidden
+                                onChange={(e) => {
+                                    const file = e.target.files && e.target.files[0];
+                                    if (file && onImportJson) onImportJson(file);
+                                    e.target.value = "";
+                                }}
+                            />
+                        </div>
+                        {importError && <p className="latex__error" role="alert">{importError}</p>}
+                        <div className="clear">
+                            <button type="button" className="btn btn--danger" onClick={() => setConfirmingClear(true)} disabled={isEmpty}>Clear sheet</button>
+                        </div>
+                    </>
                 )}
             </section>
         </aside>

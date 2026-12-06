@@ -48,9 +48,17 @@ describe("graphReducer", () => {
     it("sets only known edge properties", () => {
         let graph = reduceAll(twoAtoms(), [
             { type: "addEdge", id: "e", from: { atom: "a", port: "top" }, to: { atom: "b", port: "bottom" } },
-            { type: "setEdgeProps", id: "e", props: { color: "red", leftText: "a", style: "double", from: "x" } },
+            { type: "setEdgeHandle", id: "e", which: "h1", value: { t: 0.25, n: 0.5 } },
+            { type: "setEdgeProps", id: "e", props: { color: "red", leftText: "a", style: "double", from: "x", straighten: true } },
         ]);
-        expect(graph.edges.e).toMatchObject({ color: "red", leftText: "a", style: "double", from: { atom: "a" } });
+        expect(graph.edges.e).toMatchObject({
+            color: "red",
+            leftText: "a",
+            style: "double",
+            from: { atom: "a" },
+            h1: { t: 0.4, n: 0 },
+            h2: { t: 0.4, n: 0 },
+        });
     });
 
     it("aligns every atom to the grid", () => {
@@ -259,6 +267,55 @@ describe("bulk selection actions", () => {
             items: [{ kind: "atom", id: "a" }, { kind: "frame", id: "f" }, { kind: "label", id: "l" }],
         });
         expect(state.present.order).toEqual({ atoms: ["b", "keep"], edges: [], frames: [], expansions: [], labels: [] });
+
+        state = reducer(state, { type: "undo" });
+        expect(state.present).toEqual(base);
+    });
+
+    it("duplicates selected atoms, internal edges, frames, expansions and labels in one undo step", () => {
+        const base = reduceAll(twoAtoms(), [
+            { type: "addAtom", id: "outside", atomType: "circleFilled", x: 300, y: 0 },
+            { type: "addEdge", id: "internal", from: { atom: "a", port: "top" }, to: { atom: "b", port: "bottom" } },
+            { type: "setEdgeProps", id: "internal", props: { color: "red", leftText: "p" } },
+            { type: "addEdge", id: "crossing", from: { atom: "a", port: "bottomLeft" }, to: { atom: "outside", port: "top" } },
+            { type: "addFrame", id: "f", x1: -50, y1: -250, x2: 50, y2: 50 },
+            { type: "addExpansion", id: "ex", x1: -50, y1: -100, x2: 50, y2: 0, apexX: 25, direction: "down" },
+            { type: "addLabel", id: "l", x: 25, y: -100, text: "a" },
+        ]);
+        const idMap = {
+            atom: { a: "a2", b: "b2" },
+            edge: { internal: "internal2" },
+            frame: { f: "f2" },
+            expansion: { ex: "ex2" },
+            label: { l: "l2" },
+        };
+        let state = initHistory(base);
+        state = reducer(state, {
+            type: "duplicateSelection",
+            items: [
+                { kind: "atom", id: "a" },
+                { kind: "atom", id: "b" },
+                { kind: "frame", id: "f" },
+                { kind: "expansion", id: "ex" },
+                { kind: "label", id: "l" },
+            ],
+            idMap,
+            dx: 200,
+            dy: 100,
+        });
+
+        expect(state.present.atoms.a2).toMatchObject({ type: "upwardTriangle", x: 200, y: 100 });
+        expect(state.present.atoms.b2).toMatchObject({ type: "downwardTriangle", x: 200, y: -100 });
+        expect(state.present.edges.internal2).toMatchObject({
+            from: { atom: "a2", port: "top" },
+            to: { atom: "b2", port: "bottom" },
+            color: "red",
+            leftText: "p",
+        });
+        expect(state.present.order.edges).toEqual(["internal", "crossing", "internal2"]);
+        expect(state.present.frames.f2).toMatchObject({ x1: 150, y1: -150, x2: 250, y2: 150 });
+        expect(state.present.expansions.ex2).toMatchObject({ x1: 150, y1: 0, x2: 250, y2: 100, apexX: 225 });
+        expect(state.present.labels.l2).toMatchObject({ x: 225, y: 0, text: "a" });
 
         state = reducer(state, { type: "undo" });
         expect(state.present).toEqual(base);
