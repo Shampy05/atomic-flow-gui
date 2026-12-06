@@ -374,4 +374,41 @@ describe("labelled vertical segments, extended colours, wrappers and Section 6 m
         expect(exportToLatex(model.SVGs, model.lines, model, { wrapper: "lower", scale: 0.8 }))
             .toBe("{\\afunit=0.008pt\\afsetparams\n\\aflower{\\af{\n(0,0);(4,0),{\\ellipse_{.}}}}}");
     });
+
+    it("exports crossed interaction-to-contraction flows with \\afex44, \\afv4, \\afvu and \\afvdj on C", () => {
+        let graph = emptyGraph();
+        graph = graphReducer(graph, { type: "addAtom", id: "A", atomType: "downwardCurvedLine", ...at(2, 20) });
+        graph = graphReducer(graph, { type: "addAtom", id: "B", atomType: "downwardCurvedLine", ...at(10, 20) });
+        graph = graphReducer(graph, { type: "addAtom", id: "C", atomType: "downwardTriangle", ...at(10, 8) });
+        graph = graphReducer(graph, { type: "addAtom", id: "dots", atomType: "verticalEllipsis", ...at(10, 4) });
+        graph = graphReducer(graph, { type: "addAtom", id: "oLeft", atomType: "openEnd", ...at(0, 0) });
+        graph = graphReducer(graph, { type: "addAtom", id: "oCross", atomType: "openEnd", ...at(4, 12) });
+        graph = graphReducer(graph, { type: "addAtom", id: "oMid", atomType: "openEnd", ...at(4, 0) });
+
+        // Edges: A.left -> oLeft, A.right -> C.topLeft, B.left -> oCross -> oMid, B.right -> C.topRight, C.bottom -> dots.top
+        graph = graphReducer(graph, { type: "addEdge", id: "eLeft", from: { atom: "A", port: "left" }, to: { atom: "oLeft", port: "top" } });
+        graph = graphReducer(graph, { type: "setEdgeProps", id: "eLeft", props: { leftText: "a", labelPosition: "bottom" } });
+        graph = graphReducer(graph, { type: "addEdge", id: "eRise", from: { atom: "A", port: "right" }, to: { atom: "C", port: "topLeft" } });
+        graph = graphReducer(graph, { type: "addEdge", id: "eFall", from: { atom: "B", port: "left" }, to: { atom: "oCross", port: "top" } });
+        graph = graphReducer(graph, { type: "addEdge", id: "eMid", from: { atom: "oCross", port: "bottom" }, to: { atom: "oMid", port: "top" } });
+        graph = graphReducer(graph, { type: "setEdgeProps", id: "eMid", props: { rightText: "a", labelPosition: "bottom" } });
+        graph = graphReducer(graph, { type: "addEdge", id: "eRight", from: { atom: "B", port: "right" }, to: { atom: "C", port: "topRight" } });
+        graph = graphReducer(graph, { type: "addEdge", id: "eBot", from: { atom: "C", port: "bottom" }, to: { atom: "dots", port: "top" } });
+        graph = graphReducer(graph, { type: "setEdgeProps", id: "eBot", props: { rightText: "\\bar a" } });
+
+        // Bent crossing handles -> \afex 44 instead of \afcx 44.
+        graph = graphReducer(graph, { type: "setEdgeHandle", id: "eRise", which: "h1", value: { t: 0.3, n: 0.3 } });
+        graph = graphReducer(graph, { type: "setEdgeHandle", id: "eRise", which: "h2", value: { t: 0.7, n: -0.3 } });
+        graph = graphReducer(graph, { type: "setEdgeHandle", id: "eFall", which: "h1", value: { t: 0.3, n: 0.3 } });
+        graph = graphReducer(graph, { type: "setEdgeHandle", id: "eFall", which: "h2", value: { t: 0.7, n: -0.3 } });
+
+        const model = toExportModel(graph);
+        const tex = exportToLatex(model.SVGs, model.lines, model);
+        expect(tex).toContain("(10,8)*{\\afcd {}{}{}{}{}{\\bar a}}");
+        expect(tex).toContain("(10,4)*{\\afvdj}");
+        expect(tex).toContain("(6,14)*{\\afex 44}");
+        expect(tex).toContain("(12,14)*{\\afv 4}");
+        expect(tex).toContain("(4,6)*{\\afvu {12}{}a}");
+        expect(tex).toContain("(0,8)*{\\afvu {16}a{}}");
+    });
 });

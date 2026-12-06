@@ -45,10 +45,12 @@ const downwardPorts = {
 };
 
 // The dot: its stems and legs end STEM above and below its centre, the legs
-// LEG to either side, as the stubs of \afdu, \afcdd and friends do.
+// LEG to either side, as the stubs of \afdu, \afcdd and friends do. The legs
+// line up with the triangles' corners and the interactions' legs (x = 5, 45),
+// so legs joined across atoms run straight.
 const CIRCLE_R = 7;
 const STEM = 15;
-const LEG = 12;
+const LEG = 20;
 const [TOP_Y, BOTTOM_Y] = [25 - STEM, 25 + STEM];
 const [LEFT_X, RIGHT_X] = [25 - LEG, 25 + LEG];
 
@@ -105,15 +107,16 @@ export const ATOM_GEOMETRY = {
         portSets: [["bottom", "topLeft", "topRight"], ["topMiddle"]],
     },
     // Interactions follow their macros: \afiu is a cup whose legs go up,
-    // \afid a cap whose legs go down. Both legs end vertically.
+    // \afid a cap whose legs go down. Both legs end vertically at x = 5, 45 to
+    // align with coupling legs.
     upwardCurvedLine: {
-        shape: { kind: "path", d: "M10 14 C10 33 40 33 40 14", filled: false },
-        ports: { left: { x: 10, y: 14, dir: UP }, right: { x: 40, y: 14, dir: UP } },
+        shape: { kind: "path", d: "M5 14 C5 33 45 33 45 14", filled: false },
+        ports: { left: { x: 5, y: 14, dir: UP }, right: { x: 45, y: 14, dir: UP } },
         portSets: [["left", "right"]],
     },
     downwardCurvedLine: {
-        shape: { kind: "path", d: "M10 36 C10 17 40 17 40 36", filled: false },
-        ports: { left: { x: 10, y: 36, dir: DOWN }, right: { x: 40, y: 36, dir: DOWN } },
+        shape: { kind: "path", d: "M5 36 C5 17 45 17 45 36", filled: false },
+        ports: { left: { x: 5, y: 36, dir: DOWN }, right: { x: 45, y: 36, dir: DOWN } },
         portSets: [["left", "right"]],
     },
     circleFilled: {
@@ -172,8 +175,9 @@ export const ATOM_GEOMETRY = {
     },
     verticalEllipsis: {
         shape: { kind: "dots", points: [[25, 20], [25, 25], [25, 30]], r: 1.1 },
-        ports: {},
-        portSets: [],
+        ports: { top: { x: 25, y: 19, dir: UP }, bottom: { x: 25, y: 31, dir: DOWN } },
+        portSets: [["top", "bottom"]],
+        portRadius: 1.8,
         noStub: true,
         snap: "quarter",
         compact: true,
@@ -665,11 +669,11 @@ export const snapStep = (type) => {
     return GRID;
 };
 
-/** Rounds a world point to where an atom of `type` may sit. */
-export const snapAtom = (type, point) => {
-    const step = snapStep(type);
-    return { x: Math.round(point.x / step) * step + 0, y: Math.round(point.y / step) * step + 0 };
-};
+/** Rounds a world point to where an atom of `type` may sit (or `step` when overridden, e.g. half-squares). */
+export const snapAtom = (type, point, step = snapStep(type)) => ({
+    x: Math.round(point.x / step) * step + 0,
+    y: Math.round(point.y / step) * step + 0,
+});
 
 /** Rounds a world point to the nearest quarter square (frames and labels). */
 export const snapMark = (point) => ({

@@ -88,7 +88,8 @@ const Navbar = ({ atomCount, edgeCount, isEmpty, zoomLevel, onZoomIn, onZoomOut,
                             <dt><kbd>⌘0</kbd></dt><dd>Fit sheet and reset zoom</dd>
                             <dt><kbd>Enter</kbd></dt><dd>Add the focused atom to the centre of the view, or edit the selected edge</dd>
                             <dt><kbd>Delete</kbd> <kbd>⌫</kbd></dt><dd>Remove all selected items (and attached edges)</dd>
-                            <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move the selection one grid square</dd>
+                            <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move the selection one grid square (<kbd>Shift</kbd> half)</dd>
+                            <dt><kbd>Shift</kbd> + drag</dt><dd>Snap an atom to half-squares</dd>
                             <dt><kbd>Alt</kbd> + drag</dt><dd>Move an atom off the grid</dd>
                             <dt><kbd>F</kbd></dt><dd>Arm the frame tool</dd>
                             <dt><kbd>V</kbd></dt><dd>Flip the selected atom/expansion, or invert the sheet vertically</dd>

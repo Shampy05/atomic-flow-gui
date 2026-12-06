@@ -423,8 +423,9 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
                 targetDx = Math.round(rawDx * 100) / 100;
                 targetDy = Math.round(rawDy * 100) / 100;
             } else {
-                const snappedX = Math.round((g.anchorStart.x + rawDx) / g.step) * g.step;
-                const snappedY = Math.round((g.anchorStart.y + rawDy) / g.step) * g.step;
+                const step = e.shiftKey ? Math.min(g.step, MARKER_STEP) : g.step;
+                const snappedX = Math.round((g.anchorStart.x + rawDx) / step) * step;
+                const snappedY = Math.round((g.anchorStart.y + rawDy) / step) * step;
                 targetDx = snappedX - g.anchorStart.x;
                 targetDy = snappedY - g.anchorStart.y;
             }
@@ -442,7 +443,8 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
             g.moved = true;
             const free = { x: world.x - g.grab.x, y: world.y - g.grab.y };
             const atom = current.atoms[g.id];
-            const position = e.altKey || !atom ? free : snapAtom(atom.type, free);
+            const fineStep = e.shiftKey && atom ? Math.min(snapStep(atom.type), MARKER_STEP) : undefined;
+            const position = e.altKey || !atom ? free : snapAtom(atom.type, free, fineStep);
             dispatch({ type: "moveAtom", id: g.id, x: position.x, y: position.y, transient: true });
             return;
         }

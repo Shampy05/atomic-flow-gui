@@ -3,7 +3,7 @@
  * reads (`SVGs` and `lines`), in Virginia Lake's \af coordinates.
  */
 
-import { GRID, bezierBulge, bezierPoint, classifyCurvature, edgeBezier, isMarker, isNoStub, snapStep } from "./geometry";
+import { GRID, MARKER_STEP, bezierBulge, bezierPoint, classifyCurvature, edgeBezier, isMarker, isNoStub, snapStep } from "./geometry";
 import { SVG_VARIATION_LOGIC } from "../shapeLogic";
 
 /**
@@ -39,7 +39,7 @@ export const STUB_ENDS = {
     openEnd: { top: [0, 0], bottom: [0, 0] }, // no stubs: edges reach the point itself
     barDown: { top: [0, 0] },
     barUp: { bottom: [0, 0] },
-    verticalEllipsis: {},
+    verticalEllipsis: { top: [0, 0], bottom: [0, 0] },
 };
 
 /**
@@ -106,11 +106,12 @@ const worldUnits = (point) => ({
 });
 
 /**
- * An atom's position in \af units (y up), rounded to where it may sit: a grid
- * point, or a half square for a marker (snapStep).
+ * An atom's position in \af units (y up), rounded to at least half a grid
+ * square (2 across, 4 up) or a quarter square for `\afvdj` (`snapStep`), so
+ * atoms nudged onto half-squares keep exact integer coordinates on export.
  */
 const atomUnits = (atom) => {
-    const step = snapStep(atom.type);
+    const step = Math.min(snapStep(atom.type), MARKER_STEP);
     const scale = step / GRID;
     return {
         x: Math.round(atom.x / step) * scale * EXPORT_UNITS.x + 0,
@@ -201,11 +202,12 @@ const legWidths = (graph, lines) => {
 
         const centre = atomUnits(atom);
         const [left, right] = spec.legs.map(port => stubEnd(graph, edgeAtPort(graph, id, port)));
+        const symmetric = Math.abs((left.x + right.x) / 2 - centre.x) < 1e-6;
         const halfWidth = (right.x - left.x) / 2;
         const legDirection = Math.sign(STUB_ENDS[atom.type][spec.legs[0]][1]);
-        const long = spec.long && [left, right].every(end => (end.y - centre.y) * legDirection >= LONG_LEG_REACH - 1e-9);
+        const long = spec.long && symmetric && [left, right].every(end => (end.y - centre.y) * legDirection >= LONG_LEG_REACH - 1e-9);
         const standardHalfWidth = Math.abs(STUB_ENDS[atom.type][spec.legs[0]][0]);
-        const wider = halfWidth > 0 && Math.abs(halfWidth - standardHalfWidth) > 1e-9;
+        const wider = symmetric && halfWidth > 0 && Math.abs(halfWidth - standardHalfWidth) > 1e-9;
         if (!wider && !long) return;
 
         const { m, n } = wider ? toFraction(halfWidth / standardHalfWidth) : { m: 1, n: 1 };

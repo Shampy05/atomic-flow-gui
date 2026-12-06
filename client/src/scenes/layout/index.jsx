@@ -13,7 +13,7 @@ import { isEmptyGraph } from "../../graph/model";
 import { withHistory, initHistory } from "../../graph/history";
 import { loadGraph, saveGraph, serializeGraph, parseGraph } from "../../graph/persistence";
 import { toExportModel } from "../../graph/toExportModel";
-import { freeGridPoint, snapMark, duplicateOffset, graphBounds, GRID } from "../../graph/geometry";
+import { freeGridPoint, snapMark, duplicateOffset, graphBounds, GRID, MARKER_STEP } from "../../graph/geometry";
 
 const historyReducer = withHistory(graphReducer);
 
@@ -350,8 +350,9 @@ const Layout = () => {
                 handleFlipVertical();
             } else if (e.key.startsWith("Arrow") && selection.some(item => item.kind !== "edge")) {
                 e.preventDefault();
-                const dx = { ArrowLeft: -GRID, ArrowRight: GRID }[e.key] || 0;
-                const dy = { ArrowUp: -GRID, ArrowDown: GRID }[e.key] || 0;
+                const step = e.shiftKey ? MARKER_STEP : GRID;
+                const dx = { ArrowLeft: -step, ArrowRight: step }[e.key] || 0;
+                const dy = { ArrowUp: -step, ArrowDown: step }[e.key] || 0;
                 const ids = {
                     atoms: selection.filter(i => i.kind === "atom").map(i => i.id),
                     frames: selection.filter(i => i.kind === "frame").map(i => i.id),
