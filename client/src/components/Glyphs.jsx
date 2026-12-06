@@ -87,8 +87,9 @@ export const Dot = () => (
 );
 
 export const Wordmark = () => (
-    <svg viewBox="0 0 22 20" aria-hidden="true" focusable="false">
-        <path d="M8 9 L14 19 L2 19 Z" fill="var(--chalk)" stroke="var(--chalk)" strokeWidth="1.6" strokeLinejoin="round" />
-        <path d="M8 9 C8 3 13 1.5 20 1.5" fill="none" stroke="var(--chalk)" strokeWidth="1.6" strokeLinecap="round" />
+    <svg viewBox="3 3 26 26" aria-hidden="true" focusable="false">
+        <path d="M9 23 C9 14 14 9 23 9" fill="none" stroke="var(--chalk)" strokeWidth="3.5" strokeLinecap="round" />
+        <circle cx="9" cy="23" r="5" fill="var(--chalk)" />
+        <circle cx="23" cy="9" r="5" fill="var(--chalk)" />
     </svg>
 );
