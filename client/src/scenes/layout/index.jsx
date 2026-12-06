@@ -5,10 +5,11 @@ import Navbar from "components/Navbar";
 import Sidebar from "components/Sidebar";
 import SheetPanel from "components/SheetPanel";
 import LinePropertiesDialog from "components/Lines/LinePropertiesDialog";
-import { LabelDialog, FrameDialog } from "components/MarkDialogs";
+import { LabelDialog, FrameDialog, ExpansionDialog } from "components/MarkDialogs";
 import Canvas, { MIN_ZOOM, MAX_ZOOM } from "../canvas";
-import { exportToLatex, latexEntries } from "../../latexExportLogic";
+import { exportToLatex, latexEntries, exportRequirements } from "../../latexExportLogic";
 import { graphReducer } from "../../graph/reducer";
+import { isEmptyGraph } from "../../graph/model";
 import { withHistory, initHistory } from "../../graph/history";
 import { loadGraph, saveGraph } from "../../graph/persistence";
 import { toExportModel } from "../../graph/toExportModel";
@@ -17,10 +18,10 @@ import { freeGridPoint, snapMark, GRID } from "../../graph/geometry";
 const historyReducer = withHistory(graphReducer);
 
 /** The graph collection holding each kind of selectable item. */
-const COLLECTION = { atom: "atoms", edge: "edges", frame: "frames", label: "labels" };
+const COLLECTION = { atom: "atoms", edge: "edges", frame: "frames", expansion: "expansions", label: "labels" };
 
 /** The action that removes each kind of item. */
-const REMOVE = { atom: "removeAtom", edge: "removeEdge", frame: "removeFrame", label: "removeLabel" };
+const REMOVE = { atom: "removeAtom", edge: "removeEdge", frame: "removeFrame", expansion: "removeExpansion", label: "removeLabel" };
 
 /** Delay before an edit is written to the browser's storage. */
 const AUTOSAVE_DELAY = 300;
@@ -50,23 +51,33 @@ const Layout = () => {
     // { id } for an existing label, or { isNew: true, x, y } for one being placed.
     const [editingLabel, setEditingLabel] = useState(null);
     const [editingFrame, setEditingFrame] = useState(null);
+    const [editingExpansion, setEditingExpansion] = useState(null);
     const [tool, setTool] = useState(null);
+    const [exportOptions, setExportOptions] = useState({ normalizeOrigin: false, wrapper: "none", scale: 1 });
     const [copiedLatex, setCopiedLatex] = useState(null);
     const [copyError, setCopyError] = useState(false);
     const copiedTimer = useRef(null);
     const [justCopied, setJustCopied] = useState(false);
 
     // A selection can outlive its item (undo, delete); drop it then.
-    const selection = rawSelection && graph[COLLECTION[rawSelection.kind]][rawSelection.id]
+    const selection = rawSelection && (graph[COLLECTION[rawSelection.kind]] || {})[rawSelection.id]
         ? rawSelection
         : null;
     const selectedAtom = selection && selection.kind === "atom" ? selection.id : null;
 
-    const exportModel = useMemo(() => toExportModel(graph), [graph]);
-    const latex = useMemo(() => exportToLatex(exportModel.SVGs, exportModel.lines, exportModel), [exportModel]);
+    const exportModel = useMemo(
+        () => toExportModel(graph, { normalizeOrigin: exportOptions.normalizeOrigin }),
+        [graph, exportOptions.normalizeOrigin]
+    );
+    const latex = useMemo(
+        () => exportToLatex(exportModel.SVGs, exportModel.lines, exportModel, exportOptions),
+        [exportModel, exportOptions]
+    );
     const entries = useMemo(() => latexEntries(exportModel.SVGs, exportModel.lines, exportModel), [exportModel]);
+    const requirements = useMemo(() => exportRequirements(entries), [entries]);
     const atomCount = graph.order.atoms.length;
     const edgeCount = graph.order.edges.length;
+    const sheetEmpty = isEmptyGraph(graph);
 
     let copyState = "idle";
     if (copyError) copyState = "error";
@@ -96,7 +107,7 @@ const Layout = () => {
             return;
         }
         const id = uuidv4();
-        const position = freeGridPoint(graph, point);
+        const position = freeGridPoint(graph, point, atomType);
         dispatch({ type: "addAtom", id, atomType, x: position.x, y: position.y });
         setSelection({ kind: "atom", id });
     }, [graph]);
@@ -125,9 +136,9 @@ const Layout = () => {
         setCopyError(false);
     };
 
-    const handleSaveEdge = (color, leftText, rightText, style) => {
+    const handleSaveEdge = (color, leftText, rightText, style, labelPosition) => {
         if (!editingEdge) return;
-        dispatch({ type: "setEdgeProps", id: editingEdge.id, props: { color, leftText, rightText, style } });
+        dispatch({ type: "setEdgeProps", id: editingEdge.id, props: { color, leftText, rightText, style, labelPosition } });
     };
 
     const handleSaveLabel = (text, side) => {
@@ -145,7 +156,30 @@ const Layout = () => {
         if (editingFrame) dispatch({ type: "setFrame", id: editingFrame.id, background });
     };
 
-    const editMark = (kind, id) => (kind === "label" ? setEditingLabel({ id }) : setEditingFrame({ id }));
+    const handleSaveExpansion = ({ direction, centreApex }) => {
+        if (!editingExpansion) return;
+        const exp = (graph.expansions || {})[editingExpansion.id];
+        if (!exp) return;
+        dispatch({
+            type: "setExpansion",
+            id: editingExpansion.id,
+            direction,
+            ...(centreApex ? { apexX: (exp.x1 + exp.x2) / 2 } : {}),
+        });
+    };
+
+    const handleFlipVertical = useCallback(() => {
+        const targetId = selection && (selection.kind === "atom" || selection.kind === "expansion")
+            ? selection.id
+            : undefined;
+        dispatch({ type: "flipVertical", id: targetId });
+    }, [selection]);
+
+    const editMark = (kind, id) => {
+        if (kind === "label") setEditingLabel({ id });
+        else if (kind === "expansion") setEditingExpansion({ id });
+        else setEditingFrame({ id });
+    };
 
     useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
@@ -161,7 +195,7 @@ const Layout = () => {
      */
     useEffect(() => {
         const onKey = (e) => {
-            if (editingEdge || editingLabel || editingFrame || isTyping(e)) return;
+            if (editingEdge || editingLabel || editingFrame || editingExpansion || isTyping(e)) return;
             const mod = e.metaKey || e.ctrlKey;
             const key = e.key.toLowerCase();
 
@@ -189,10 +223,14 @@ const Layout = () => {
                 e.preventDefault();
                 if (selection.kind === "edge") setEditingEdge({ id: selection.id, isNew: false });
                 else if (selection.kind === "label") setEditingLabel({ id: selection.id });
+                else if (selection.kind === "expansion") setEditingExpansion({ id: selection.id });
                 else setEditingFrame({ id: selection.id });
             } else if (key === "f") {
                 e.preventDefault();
-                setTool(t => (t ? null : "frame"));
+                setTool(t => (t === "frame" ? null : "frame"));
+            } else if (key === "v") {
+                e.preventDefault();
+                handleFlipVertical();
             } else if (e.key.startsWith("Arrow") && selectedAtom) {
                 e.preventDefault();
                 const atom = graph.atoms[selectedAtom];
@@ -206,21 +244,24 @@ const Layout = () => {
         };
         document.addEventListener("keydown", onKey);
         return () => document.removeEventListener("keydown", onKey);
-    }, [selection, selectedAtom, graph, editingEdge, editingLabel, editingFrame, tool, handleCopy]);
+    }, [selection, selectedAtom, graph, editingEdge, editingLabel, editingFrame, editingExpansion, tool, handleCopy, handleFlipVertical]);
 
     const editedEdge = editingEdge && graph.edges[editingEdge.id];
     const editedLabel = editingLabel && (editingLabel.isNew ? editingLabel : graph.labels[editingLabel.id]);
     const editedFrame = editingFrame && graph.frames[editingFrame.id];
+    const editedExpansion = editingExpansion && (graph.expansions || {})[editingExpansion.id];
 
     return (
         <div className="editor">
             <Navbar
                 atomCount={atomCount}
                 edgeCount={edgeCount}
+                isEmpty={sheetEmpty}
                 zoomLevel={view.zoom}
                 onZoomIn={() => zoomBy(1.1)}
                 onZoomOut={() => zoomBy(1 / 1.1)}
                 onSnapToGrid={() => dispatch({ type: "alignAll" })}
+                onFlipVertical={handleFlipVertical}
             />
             <Sidebar onPlace={placeAtCentre} tool={tool} onTool={setTool} />
             <main className="stage">
@@ -250,6 +291,9 @@ const Layout = () => {
                 copyState={copyState}
                 onCopy={handleCopy}
                 onClear={handleClear}
+                exportOptions={exportOptions}
+                onChangeExportOptions={(patch) => setExportOptions(prev => ({ ...prev, ...patch }))}
+                requirements={requirements}
             />
             <LinePropertiesDialog
                 isOpen={!!editedEdge}
@@ -270,6 +314,12 @@ const Layout = () => {
                 initial={editedFrame || undefined}
                 onClose={() => setEditingFrame(null)}
                 onSave={handleSaveFrame}
+            />
+            <ExpansionDialog
+                isOpen={!!editedExpansion}
+                initial={editedExpansion || undefined}
+                onClose={() => setEditingExpansion(null)}
+                onSave={handleSaveExpansion}
             />
             <Outlet />
         </div>

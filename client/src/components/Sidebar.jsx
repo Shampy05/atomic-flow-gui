@@ -3,16 +3,18 @@ import DraggableSVG from "./DraggableSVG";
 import { AtomGlyph } from "./Glyphs";
 import { ATOMS, MARKS } from "../constants/atoms";
 
+const DRAW_TOOLS = new Set(["frame", "frameShaded", "expansionDown", "expansionUp"]);
+
 /**
  * The palette: every atom drawn in chalk with the macro it exports to, then
- * the frames and the label. Atoms and the label are dragged onto the sheet
- * (or placed at its centre with Enter); a frame entry arms the frame tool,
- * and the frame is drawn by dragging on the sheet.
+ * structural marks, frames, expansions and labels. Point items are dragged
+ * onto the sheet (or placed at its centre with Enter); draw tools arm a
+ * drag-to-draw gesture on the sheet.
  *
  * @param {object} props
- * @param {function} props.onPlace - Places an atom or label at the centre of the view.
- * @param {string|null} props.tool - the armed frame tool, if any
- * @param {function} props.onTool - arms a frame tool by id, or disarms with null
+ * @param {function} props.onPlace - Places an atom or mark at the centre of the view.
+ * @param {string|null} props.tool - the armed drawing tool, if any
+ * @param {function} props.onTool - arms a drawing tool by id, or disarms with null
  *
  * @returns {JSX.Element} Sidebar
  */
@@ -26,11 +28,11 @@ const Sidebar = ({ onPlace, tool, onTool }) => (
                 </li>
             ))}
         </ul>
-        <h2 className="section-title">Frames and labels</h2>
+        <h2 className="section-title">Ends, frames and labels</h2>
         <ul className="atom-list">
             {MARKS.map(mark => (
                 <li key={mark.id}>
-                    {mark.id === "label" ? (
+                    {!DRAW_TOOLS.has(mark.id) ? (
                         <DraggableSVG atom={mark} onPlace={onPlace} />
                     ) : (
                         <button
@@ -50,7 +52,7 @@ const Sidebar = ({ onPlace, tool, onTool }) => (
                 </li>
             ))}
         </ul>
-        <p className="rail__hint">Drag an atom onto the sheet, or focus it and press Enter. Press F to draw a frame.</p>
+        <p className="rail__hint">Drag an atom onto the sheet, or focus it and press Enter. Press F for a frame, V to invert.</p>
     </nav>
 );
 

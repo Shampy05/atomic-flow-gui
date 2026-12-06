@@ -1,6 +1,7 @@
 import { loadGraph, saveGraph, validateGraph, STORAGE_KEY } from "./persistence";
 import { graphReducer } from "./reducer";
 import { emptyGraph } from "./model";
+import { DEFAULT_HANDLES, edgeBezier, edgeEndpoints, handleToWorld } from "./geometry";
 
 const memoryStorage = () => {
     const data = {};
@@ -43,7 +44,7 @@ describe("persistence", () => {
         const graph = sample();
         graph.atoms.b.type = "hexagon";
         const clean = validateGraph(JSON.parse(JSON.stringify(graph)));
-        expect(clean.order).toEqual({ atoms: ["a"], edges: [], frames: [], labels: [] });
+        expect(clean.order).toEqual({ atoms: ["a"], edges: [], frames: [], expansions: [], labels: [] });
     });
 
     it("removes the save when the sheet is cleared", () => {
@@ -75,9 +76,45 @@ describe("persistence", () => {
         expect(validateGraph(old)).toEqual(emptyGraph());
     });
 
+    it("converts version 1 edge handles from the chord frame", () => {
+        const v1 = (h1, h2) => {
+            const data = JSON.parse(JSON.stringify(sample()));
+            data.version = 1;
+            Object.assign(data.edges.e, { h1, h2 });
+            const graph = validateGraph(data);
+            return { graph, edge: graph.edges.e, b: edgeBezier(graph, graph.edges.e) };
+        };
+        // A straight edge takes the default handles, following its ports.
+        expect(v1({ t: 1 / 3, n: 0 }, { t: 2 / 3, n: 0 }).edge).toMatchObject(DEFAULT_HANDLES);
+        // A bent one keeps its curve: same control points as in the chord frame.
+        const { graph, b } = v1({ t: 0.3, n: 0.4 }, { t: 0.7, n: 0.4 });
+        const { p0, p3 } = edgeEndpoints(graph, graph.edges.e);
+        const p1 = handleToWorld({ t: 0.3, n: 0.4 }, p0, p3);
+        const p2 = handleToWorld({ t: 0.7, n: 0.4 }, p0, p3);
+        expect(b.p1.x).toBeCloseTo(p1.x);
+        expect(b.p1.y).toBeCloseTo(p1.y);
+        expect(b.p2.x).toBeCloseTo(p2.x);
+        expect(b.p2.y).toBeCloseTo(p2.y);
+        expect(graph.version).toBe(2);
+    });
+
     it("saves a sheet that holds only a label", () => {
         const storage = memoryStorage();
         saveGraph(graphReducer(emptyGraph(), { type: "addLabel", id: "l", x: 0, y: 0, text: "a" }), storage);
         expect(JSON.parse(storage.getItem(STORAGE_KEY)).labels.l.text).toBe("a");
+    });
+
+    it("round-trips labelPosition, custom colours, new structural marks, and expansions", () => {
+        const storage = memoryStorage();
+        const graph = [
+            { type: "addAtom", id: "b1", atomType: "barDown", x: 0, y: 50 },
+            { type: "addAtom", id: "b2", atomType: "barUp", x: 0, y: -50 },
+            { type: "addAtom", id: "v", atomType: "verticalEllipsis", x: 50, y: 0 },
+            { type: "addEdge", id: "e", from: { atom: "b2", port: "bottom" }, to: { atom: "b1", port: "top" } },
+            { type: "setEdgeProps", id: "e", props: { color: "Periwinkle", leftText: "a", labelPosition: "bottom" } },
+            { type: "addExpansion", id: "ex", x1: -50, y1: -50, x2: 50, y2: 50, apexX: 25, direction: "up" },
+        ].reduce(graphReducer, emptyGraph());
+        saveGraph(graph, storage);
+        expect(loadGraph(storage)).toEqual(graph);
     });
 });

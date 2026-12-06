@@ -3,8 +3,14 @@
  * load; anything unreadable gives an empty sheet instead of a crash.
  */
 
-import { emptyGraph, isEmptyGraph, normaliseRect, GRAPH_VERSION, EDGE_DEFAULTS } from "./model";
-import { ATOM_GEOMETRY, isAtomType } from "./geometry";
+import {
+    emptyGraph, isEmptyGraph, normaliseRect, clampApex,
+    GRAPH_VERSION, EDGE_DEFAULTS, EDGE_STYLES, EDGE_LABEL_POSITIONS, EXPANSION_DIRECTIONS,
+} from "./model";
+import {
+    ATOM_GEOMETRY, DEFAULT_HANDLES, STRAIGHT_TOLERANCE,
+    edgeEndpoints, handleToWorld, isAtomType, worldToPortHandle,
+} from "./geometry";
 
 /** localStorage key for the saved sheet. */
 export const STORAGE_KEY = "atomic-builder:sheet:v1";
@@ -15,16 +21,38 @@ const isEnd = (end, atoms) =>
     end && atoms[end.atom] && Object.prototype.hasOwnProperty.call(ATOM_GEOMETRY[atoms[end.atom].type].ports, end.port);
 
 /**
+ * Converts a version 1 edge's handles (chord frame, both measured from the
+ * `from` end) to port-frame handles. Straight edges take the default handles,
+ * so they leave their ports the way the legs point, as new edges do; bent
+ * edges keep their shape.
+ *
+ * @param {Object} graph - with the edge's atoms already in place
+ * @param {Object} edge - with chord-frame h1 and h2
+ *
+ * @returns {{h1:{t,n}, h2:{t,n}}}
+ */
+const fromChordHandles = (graph, edge) => {
+    const straight = Math.abs(edge.h1.n) < STRAIGHT_TOLERANCE && Math.abs(edge.h2.n) < STRAIGHT_TOLERANCE;
+    if (straight) return { h1: { ...DEFAULT_HANDLES.h1 }, h2: { ...DEFAULT_HANDLES.h2 } };
+    const { p0, d0, p3, d3, span } = edgeEndpoints(graph, edge);
+    return {
+        h1: worldToPortHandle(handleToWorld(edge.h1, p0, p3), p0, d0, span),
+        h2: worldToPortHandle(handleToWorld(edge.h2, p0, p3), p3, d3, span),
+    };
+};
+
+/**
  * Checks a parsed save and rebuilds a clean graph from it. Atoms with unknown
  * types, edges whose atoms or ports are missing, and malformed frames and
- * labels are dropped. Saves from before frames and labels have none.
+ * labels are dropped. Saves from before frames and labels have none; version
+ * 1 saves have their edge handles converted (fromChordHandles).
  *
  * @param {*} data - parsed JSON
  *
  * @returns {Object|null} a valid graph, or null if `data` isn't a save
  */
 export const validateGraph = (data) => {
-    if (!data || typeof data !== "object" || data.version !== GRAPH_VERSION) return null;
+    if (!data || typeof data !== "object" || (data.version !== GRAPH_VERSION && data.version !== 1)) return null;
     if (!data.atoms || !data.edges || !data.order || !Array.isArray(data.order.atoms) || !Array.isArray(data.order.edges)) return null;
 
     const graph = emptyGraph();
@@ -45,16 +73,19 @@ export const validateGraph = (data) => {
         if (keys.some(key => used.has(key))) return;
         keys.forEach(key => used.add(key));
 
+        const ends = { from: { atom: edge.from.atom, port: edge.from.port }, to: { atom: edge.to.atom, port: edge.to.port } };
+        const { h1, h2 } = data.version === 1 ? fromChordHandles(graph, { ...ends, h1: edge.h1, h2: edge.h2 }) : edge;
+
         graph.edges[id] = {
             id,
-            from: { atom: edge.from.atom, port: edge.from.port },
-            to: { atom: edge.to.atom, port: edge.to.port },
-            h1: { t: edge.h1.t, n: edge.h1.n },
-            h2: { t: edge.h2.t, n: edge.h2.n },
+            ...ends,
+            h1: { t: h1.t, n: h1.n },
+            h2: { t: h2.t, n: h2.n },
             color: typeof edge.color === "string" ? edge.color : EDGE_DEFAULTS.color,
             leftText: typeof edge.leftText === "string" ? edge.leftText : "",
             rightText: typeof edge.rightText === "string" ? edge.rightText : "",
-            style: edge.style === "double" ? "double" : "single",
+            style: EDGE_STYLES.includes(edge.style) ? edge.style : "single",
+            labelPosition: EDGE_LABEL_POSITIONS.includes(edge.labelPosition) ? edge.labelPosition : "auto",
         };
         graph.order.edges.push(id);
     });
@@ -69,6 +100,19 @@ export const validateGraph = (data) => {
         if (rect.x2 - rect.x1 < 1 || rect.y2 - rect.y1 < 1) return;
         graph.frames[id] = { id, ...rect, background: frame.background === true };
         graph.order.frames.push(id);
+    });
+
+    const expansions = data.expansions && typeof data.expansions === "object" ? data.expansions : {};
+    const expOrder = data.order.expansions;
+    (Array.isArray(expOrder) ? expOrder : []).forEach(id => {
+        const exp = expansions[id];
+        if (!exp || exp.id !== id || graph.expansions[id]) return;
+        if (![exp.x1, exp.y1, exp.x2, exp.y2].every(isNum)) return;
+        const rect = normaliseRect(exp);
+        if (rect.x2 - rect.x1 < 1 || rect.y2 - rect.y1 < 1) return;
+        const direction = EXPANSION_DIRECTIONS.includes(exp.direction) ? exp.direction : "down";
+        graph.expansions[id] = { id, ...rect, apexX: clampApex(rect.x1, rect.x2, exp.apexX), direction };
+        graph.order.expansions.push(id);
     });
 
     const labels = data.labels && typeof data.labels === "object" ? data.labels : {};

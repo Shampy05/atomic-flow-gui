@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ATOM_NAMES, keyFor } from "../constants/atoms";
-import { Dot, IconCheck, IconCopy } from "./Glyphs";
+import { Dot, IconCheck, IconCopy, IconSliders } from "./Glyphs";
 
 /** Strip the position wrapper so the index shows just the macro: `(1,-2)*{\afwu {}{}}` → `\afwu {}{}`. */
 const macroOf = (entry) => {
@@ -8,9 +8,26 @@ const macroOf = (entry) => {
     return match ? { position: match[1], macro: match[2] } : { position: "", macro: entry };
 };
 
+const WRAPPER_OPTIONS = [
+    { value: "none", label: "\\af (none)" },
+    { value: "trim", label: "\\aftrim" },
+    { value: "trimabove", label: "\\aftrimabove" },
+    { value: "trimbelow", label: "\\aftrimbelow" },
+    { value: "lower", label: "\\aflower" },
+    { value: "raise", label: "\\afraise" },
+];
+
+const SCALE_OPTIONS = [
+    { value: 1, label: "100% (0.01pt)" },
+    { value: 0.8, label: "80%" },
+    { value: 0.6, label: "60%" },
+    { value: 1.25, label: "125%" },
+];
+
 /**
  * Right-hand panel: every placed item keyed to its mark on the sheet with the
- * macro it exports, the full LaTeX with its copy state, and clearing the sheet.
+ * macro it exports, the full LaTeX with export options and copy state, and
+ * clearing the sheet.
  *
  * @param {object} props
  * @param {Array} props.entries - per-item LaTeX entries from latexEntries()
@@ -19,15 +36,26 @@ const macroOf = (entry) => {
  * @param {function} props.onSelect - receives a selection ({ kind, id }) or null
  * @param {'idle'|'copied'|'stale'|'error'} props.copyState
  * @param {function} props.onCopy - copies the LaTeX
- * @param {function} props.onClear - removes every atom and edge
+ * @param {function} props.onClear - removes every atom, edge and mark
+ * @param {object} props.exportOptions - { normalizeOrigin, wrapper, scale }
+ * @param {function} props.onChangeExportOptions - receives partial exportOptions updates
+ * @param {{ needsArc: boolean }} props.requirements - preamble hints for the current sheet
  *
  * @returns {JSX.Element} SheetPanel
  */
-const SheetPanel = ({ entries, latex, selection, onSelect, copyState, onCopy, onClear }) => {
+const SheetPanel = ({
+    entries, latex, selection, onSelect, copyState, onCopy, onClear,
+    exportOptions, onChangeExportOptions, requirements,
+}) => {
     const [confirmingClear, setConfirmingClear] = useState(false);
+    const [optionsOpen, setOptionsOpen] = useState(false);
     const isEmpty = entries.length === 0;
     const atomCount = entries.filter(entry => entry.kind === "atom").length;
     let atomIndex = 0;
+
+    const hasCustomOptions = exportOptions.normalizeOrigin
+        || exportOptions.wrapper !== "none"
+        || exportOptions.scale !== 1;
 
     const status = {
         copied: { text: "Copied", className: "latex__status--copied", icon: <IconCheck width="12" height="12" /> },
@@ -87,18 +115,75 @@ const SheetPanel = ({ entries, latex, selection, onSelect, copyState, onCopy, on
             <section className="latex" aria-labelledby="latex-title">
                 <div className="latex__head">
                     <h2 className="section-title" id="latex-title">LaTeX</h2>
-                    {status && (
-                        <span className={`latex__status ${status.className}`} role="status">
-                            {status.icon}{status.text}
-                        </span>
-                    )}
+                    <div className="latex__head-actions">
+                        {status && (
+                            <span className={`latex__status ${status.className}`} role="status">
+                                {status.icon}{status.text}
+                            </span>
+                        )}
+                        <button
+                            type="button"
+                            className="btn btn--compact"
+                            aria-expanded={optionsOpen}
+                            aria-controls="latex-options-panel"
+                            onClick={() => setOptionsOpen(open => !open)}
+                            title="Export wrappers, origin and scaling"
+                        >
+                            <IconSliders />
+                            {hasCustomOptions ? "Options •" : "Options"}
+                        </button>
+                    </div>
                 </div>
+                {optionsOpen && (
+                    <div className="latex-options" id="latex-options-panel">
+                        <label className="check-option">
+                            <input
+                                type="checkbox"
+                                checked={exportOptions.normalizeOrigin}
+                                onChange={(e) => onChangeExportOptions({ normalizeOrigin: e.target.checked })}
+                            />
+                            <span>Normalise origin to <code>(0,0)</code></span>
+                        </label>
+                        <div className="latex-options__grid">
+                            <label className="field">
+                                <span className="field__label">Wrapper</span>
+                                <select
+                                    value={exportOptions.wrapper}
+                                    onChange={(e) => onChangeExportOptions({ wrapper: e.target.value })}
+                                >
+                                    {WRAPPER_OPTIONS.map(opt => (
+                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                    ))}
+                                </select>
+                            </label>
+                            <label className="field">
+                                <span className="field__label">Scale</span>
+                                <select
+                                    value={exportOptions.scale}
+                                    onChange={(e) => onChangeExportOptions({ scale: Number(e.target.value) })}
+                                >
+                                    {SCALE_OPTIONS.map(opt => (
+                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                    ))}
+                                </select>
+                            </label>
+                        </div>
+                        <p className="latex-options__preamble">
+                            Preamble: <code>\usepackage{"{virginialake}"}</code>
+                            {requirements.needsArc && <>{" "}<code>\xyoption{"{arc}"}</code></>}
+                            <br />
+                            Beamer: <code>\begin{"{frame}"}[fragile]</code>
+                        </p>
+                    </div>
+                )}
                 <pre className="latex__code" tabIndex={0} aria-label="Exported LaTeX">{latex}</pre>
                 <button type="button" className="btn btn--primary" onClick={onCopy} disabled={isEmpty}>
                     <IconCopy />Copy LaTeX <kbd>C</kbd>
                 </button>
                 {copyState === "error" ? (
                     <p className="latex__error">The browser blocked clipboard access. Select the LaTeX above and copy it by hand.</p>
+                ) : requirements.needsArc ? (
+                    <p className="latex__hint" role="note">Dotted arcs require <code>\xyoption{"{arc}"}</code> in your preamble.</p>
                 ) : (
                     <p className="latex__note">Copies the whole <code>\af{"{…}"}</code> block, ready to paste into your document.</p>
                 )}

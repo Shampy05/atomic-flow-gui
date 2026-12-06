@@ -3,15 +3,119 @@
  * through here, so undo, autosave and export all see the same state.
  */
 
-import { emptyGraph, createEdge, isEmptyGraph, normaliseRect, EDGE_DEFAULTS, LABEL_DEFAULTS } from "./model";
-import { isAtomType, snap } from "./geometry";
+import {
+    emptyGraph, createEdge, isEmptyGraph, normaliseRect, clampApex,
+    EDGE_DEFAULTS, LABEL_DEFAULTS, EXPANSION_DIRECTIONS,
+} from "./model";
+import { isAtomType, snapAtom, snapStep, GRID, VERTICAL_DUAL_ATOM, VERTICAL_DUAL_PORT } from "./geometry";
 
 const without = (list, id) => list.filter(item => item !== id);
 
-/** A frame must have some width and height (world units). */
+/** A frame or expansion must have some width and height (world units). */
 const isRect = (r) => [r.x1, r.y1, r.x2, r.y2].every(Number.isFinite) && r.x2 - r.x1 >= 1 && r.y2 - r.y1 >= 1;
 
 const pick = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+
+const flipLabelPos = (pos) => (pos === "top" ? "bottom" : pos === "bottom" ? "top" : pos);
+
+/**
+ * Flips a single atom (or expansion) vertically in place, or mirrors the whole
+ * sheet vertically (swapping up/down duals, ports, vertical segment labels,
+ * frames, expansions, and labels) while keeping grid alignment intact.
+ */
+const flipVertical = (graph, targetId) => {
+    if (targetId) {
+        const atom = graph.atoms[targetId];
+        if (atom) {
+            const dualType = VERTICAL_DUAL_ATOM[atom.type] || atom.type;
+            let edgesChanged = false;
+            const edges = { ...graph.edges };
+            Object.values(graph.edges).forEach(edge => {
+                let next = edge;
+                if (edge.from.atom === targetId) {
+                    const p = VERTICAL_DUAL_PORT[edge.from.port] || edge.from.port;
+                    if (p !== edge.from.port) next = { ...next, from: { ...next.from, port: p } };
+                }
+                if (edge.to.atom === targetId) {
+                    const p = VERTICAL_DUAL_PORT[edge.to.port] || edge.to.port;
+                    if (p !== edge.to.port) next = { ...next, to: { ...next.to, port: p } };
+                }
+                if (next !== edge) {
+                    edges[edge.id] = next;
+                    edgesChanged = true;
+                }
+            });
+            if (dualType === atom.type && !edgesChanged) return graph;
+            return {
+                ...graph,
+                atoms: dualType === atom.type ? graph.atoms : { ...graph.atoms, [targetId]: { ...atom, type: dualType } },
+                edges: edgesChanged ? edges : graph.edges,
+            };
+        }
+
+        const exp = (graph.expansions || {})[targetId];
+        if (exp) {
+            const direction = exp.direction === "up" ? "down" : "up";
+            return { ...graph, expansions: { ...graph.expansions, [targetId]: { ...exp, direction } } };
+        }
+        return graph;
+    }
+
+    if (isEmptyGraph(graph)) return graph;
+
+    // Pivot around the bounding box of full-grid atoms (so grid-snapped atoms
+    // stay on grid points), falling back to all placed items.
+    const ys = [];
+    const fullGrid = Object.values(graph.atoms).filter(a => snapStep(a.type) === GRID);
+    (fullGrid.length > 0 ? fullGrid : Object.values(graph.atoms)).forEach(a => ys.push(a.y));
+    if (fullGrid.length === 0) {
+        Object.values(graph.frames || {}).forEach(f => ys.push(f.y1, f.y2));
+        Object.values(graph.expansions || {}).forEach(ex => ys.push(ex.y1, ex.y2));
+        Object.values(graph.labels || {}).forEach(l => ys.push(l.y));
+    }
+    const sumY = ys.length > 0 ? Math.min(...ys) + Math.max(...ys) : 0;
+
+    const atoms = {};
+    Object.values(graph.atoms).forEach(atom => {
+        atoms[atom.id] = {
+            ...atom,
+            type: VERTICAL_DUAL_ATOM[atom.type] || atom.type,
+            y: sumY - atom.y,
+        };
+    });
+
+    const edges = {};
+    Object.values(graph.edges).forEach(edge => {
+        edges[edge.id] = {
+            ...edge,
+            from: { ...edge.from, port: VERTICAL_DUAL_PORT[edge.from.port] || edge.from.port },
+            to: { ...edge.to, port: VERTICAL_DUAL_PORT[edge.to.port] || edge.to.port },
+            labelPosition: flipLabelPos(edge.labelPosition || "auto"),
+        };
+    });
+
+    const frames = {};
+    Object.values(graph.frames || {}).forEach(f => {
+        frames[f.id] = { ...f, y1: sumY - f.y2, y2: sumY - f.y1 };
+    });
+
+    const expansions = {};
+    Object.values(graph.expansions || {}).forEach(ex => {
+        expansions[ex.id] = {
+            ...ex,
+            y1: sumY - ex.y2,
+            y2: sumY - ex.y1,
+            direction: ex.direction === "up" ? "down" : "up",
+        };
+    });
+
+    const labels = {};
+    Object.values(graph.labels || {}).forEach(l => {
+        labels[l.id] = { ...l, y: sumY - l.y };
+    });
+
+    return { ...graph, atoms, edges, frames, expansions, labels };
+};
 
 /**
  * @function graphReducer
@@ -30,7 +134,7 @@ const pick = (value, fallback) => (Number.isFinite(value) ? value : fallback);
  * - addLabel { id, x, y, text?, side? }
  * - setLabel { id, x?, y?, text?, side? }
  * - removeLabel { id }
- * - alignAll — snap every atom to its nearest grid point
+ * - alignAll — snap every atom to its nearest grid point (half square for a marker)
  * - clear
  * - load { graph }
  *
@@ -145,6 +249,50 @@ export const graphReducer = (graph, action) => {
             return { ...graph, frames, order: { ...graph.order, frames: without(graph.order.frames, action.id) } };
         }
 
+        case "addExpansion": {
+            const { id } = action;
+            const rect = normaliseRect(action);
+            if ((graph.expansions || {})[id] || !isRect(rect)) return graph;
+            const direction = EXPANSION_DIRECTIONS.includes(action.direction) ? action.direction : "down";
+            const expansion = { id, ...rect, apexX: clampApex(rect.x1, rect.x2, action.apexX), direction };
+            return {
+                ...graph,
+                expansions: { ...(graph.expansions || {}), [id]: expansion },
+                order: { ...graph.order, expansions: [...(graph.order.expansions || []), id] },
+            };
+        }
+
+        case "setExpansion": {
+            const exp = (graph.expansions || {})[action.id];
+            if (!exp) return graph;
+            const rect = normaliseRect({
+                x1: pick(action.x1, exp.x1), y1: pick(action.y1, exp.y1),
+                x2: pick(action.x2, exp.x2), y2: pick(action.y2, exp.y2),
+            });
+            if (!isRect(rect)) return graph;
+            const direction = action.direction === undefined
+                ? exp.direction
+                : (EXPANSION_DIRECTIONS.includes(action.direction) ? action.direction : exp.direction);
+            const apexX = clampApex(rect.x1, rect.x2, action.apexX !== undefined ? action.apexX : exp.apexX);
+            const next = { ...exp, ...rect, apexX, direction };
+            if (["x1", "y1", "x2", "y2", "apexX", "direction"].every(key => next[key] === exp[key])) return graph;
+            return { ...graph, expansions: { ...graph.expansions, [exp.id]: next } };
+        }
+
+        case "removeExpansion": {
+            if (!(graph.expansions || {})[action.id]) return graph;
+            const expansions = { ...graph.expansions };
+            delete expansions[action.id];
+            return {
+                ...graph,
+                expansions,
+                order: { ...graph.order, expansions: without(graph.order.expansions || [], action.id) },
+            };
+        }
+
+        case "flipVertical":
+            return flipVertical(graph, action.id);
+
         case "addLabel": {
             const { id, x, y } = action;
             if (graph.labels[id] || !Number.isFinite(x) || !Number.isFinite(y)) return graph;
@@ -185,7 +333,7 @@ export const graphReducer = (graph, action) => {
             let changed = false;
             const atoms = {};
             Object.values(graph.atoms).forEach(atom => {
-                const s = snap(atom);
+                const s = snapAtom(atom.type, atom);
                 if (s.x !== atom.x || s.y !== atom.y) changed = true;
                 atoms[atom.id] = { ...atom, ...s };
             });

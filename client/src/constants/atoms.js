@@ -37,6 +37,13 @@ export const ATOM_NAMES = {
     "edge-curl-left": "Edge, curl left",
     "edge-curl-right": "Edge, curl right",
     "edge-crossing": "Edges, crossing",
+    "edge-ellipse": "Edge, dotted arc",
+    "openEnd": "Open end",
+    "barDown": "Barred end, up",
+    "barUp": "Barred end, down",
+    "verticalEllipsis": "Vertical ellipsis",
+    "expansion-down": "Expansion, downward",
+    "expansion-up": "Expansion, upward",
     "frame": "Frame",
     "frame-shaded": "Frame, shaded",
     "label-left": "Label, left of point",
@@ -44,11 +51,17 @@ export const ATOM_NAMES = {
 };
 
 /**
- * @constant {Array} MARKS - the palette's frames and labels, which are drawn
- * or placed freely rather than joined by edges. A frame entry arms the frame
- * tool (drag on the sheet to draw one); the label entry is placed like an atom.
+ * @constant {Array} MARKS - the palette's marks and structural elements.
+ * Frame and expansion entries arm a drag-to-draw tool on the sheet; point
+ * marks (openEnd, barDown, barUp, verticalEllipsis, label) are placed like atoms.
  */
 export const MARKS = [
+    { id: "openEnd", name: "Open end", macro: "no macro", hint: "" },
+    { id: "barDown", name: "Barred end, up", macro: "\\afbd", hint: "" },
+    { id: "barUp", name: "Barred end, down", macro: "\\afbu", hint: "" },
+    { id: "verticalEllipsis", name: "Vertical ellipsis", macro: "\\afvdj", hint: "" },
+    { id: "expansionDown", name: "Expansion, down", macro: "\\afexpd", hint: "drag on the sheet" },
+    { id: "expansionUp", name: "Expansion, up", macro: "\\afexpu", hint: "drag on the sheet" },
     { id: "frame", name: "Frame", macro: "\\affr", hint: "drag on the sheet" },
     { id: "frameShaded", name: "Shaded frame", macro: "\\affrb", hint: "drag on the sheet" },
     { id: "label", name: "Label", macro: "\\afll", hint: "" },

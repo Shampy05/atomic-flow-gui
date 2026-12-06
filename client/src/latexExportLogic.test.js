@@ -37,4 +37,10 @@ describe("exportToLatex", () => {
         expect(exportToLatex(svgs, [])).toBe(`\\af{\n${entries.join(";\n")}}`);
         expect(entries).toEqual(["(0,1)*{\\afadsn}", "(1,0)*{\\afwusn}"]);
     });
+
+    it("supports \\aftrim / \\afraise / \\aflower wrappers", () => {
+        const svgs = [atom("a", "upwardTriangle", 0, 0)];
+        expect(exportToLatex(svgs, [], {}, { wrapper: "trim" })).toBe("\\aftrim{\\af{\n(0,0)*{\\afwun}}}");
+        expect(exportToLatex(svgs, [], {}, { wrapper: "raise" })).toBe("\\afraise{\\af{\n(0,0)*{\\afwun}}}");
+    });
 });

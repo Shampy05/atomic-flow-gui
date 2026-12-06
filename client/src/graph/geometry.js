@@ -22,73 +22,205 @@ export const ATOM_SCALE = ATOM_SIZE / LOCAL_SIZE;
 
 const UPWARD_POINTS = [[25, 5], [45, 40], [5, 40]];
 const DOWNWARD_POINTS = [[25, 45], [45, 10], [5, 10]];
-const CIRCLE_R = 9;
-const DIAG = CIRCLE_R * Math.SQRT1_2;
+
+/** Port directions, as the sign of world y: a leg that leaves upwards or downwards. */
+export const UP = -1;
+export const DOWN = 1;
+
+/** Default radius of a port's disc in the local box. */
+export const PORT_RADIUS = 3;
 
 const upwardPorts = {
-    top: { x: 25, y: 5 },
-    bottomLeft: { x: 5, y: 40 },
-    bottomMiddle: { x: 25, y: 40 },
-    bottomRight: { x: 45, y: 40 },
+    top: { x: 25, y: 5, dir: UP },
+    bottomLeft: { x: 5, y: 40, dir: DOWN },
+    bottomMiddle: { x: 25, y: 40, dir: DOWN },
+    bottomRight: { x: 45, y: 40, dir: DOWN },
 };
 
 const downwardPorts = {
-    bottom: { x: 25, y: 45 },
-    topLeft: { x: 5, y: 10 },
-    topMiddle: { x: 25, y: 10 },
-    topRight: { x: 45, y: 10 },
+    bottom: { x: 25, y: 45, dir: DOWN },
+    topLeft: { x: 5, y: 10, dir: UP },
+    topMiddle: { x: 25, y: 10, dir: UP },
+    topRight: { x: 45, y: 10, dir: UP },
+};
+
+// The dot: its stems and legs end STEM above and below its centre, the legs
+// LEG to either side, as the stubs of \afdu, \afcdd and friends do.
+const CIRCLE_R = 7;
+const STEM = 15;
+const LEG = 12;
+const [TOP_Y, BOTTOM_Y] = [25 - STEM, 25 + STEM];
+const [LEFT_X, RIGHT_X] = [25 - LEG, 25 + LEG];
+
+/**
+ * A leg stub from the dot's centre (hidden under the dot) out to a leg port,
+ * arriving vertically so the edge carries straight on.
+ */
+const legStub = (x, y) => {
+    const side = Math.sign(x - 25);
+    const vertical = Math.sign(y - 25);
+    return `M25 25 C${25 + side * 4} ${25 + vertical * 7} ${x} ${25 + vertical * 8} ${x} ${y}`;
 };
 
 /**
  * @constant ATOM_GEOMETRY
- * The single source of truth for each atom type: what it draws and where its
- * named ports sit, in its 50×50 local box (centre at 25,25). Port names are
- * the NODE_TYPES the shapeLogic files read.
+ * The single source of truth for each atom type, in its 50×50 local box
+ * (centre at 25,25):
  *
- * shape.kind is 'polygon' (points), 'path' (d) or 'circle' (cx, cy, r).
+ * - shape: what it draws. kind is 'polygon' (points), 'path' (d) or
+ *   'circle' (cx, cy, r).
+ * - ports: where its named ports sit, and `dir`, the way the port's stub
+ *   leaves in the macro (UP or DOWN, matching STUB_ENDS in toExportModel).
+ *   Edges leave each port in that direction. Port names are the NODE_TYPES
+ *   the shapeLogic files read.
+ * - portSets: the largest sets of ports the atom's macros draw together (see
+ *   shapeLogic). A port is offered only while the ports in use, plus it,
+ *   still fit inside one of these.
+ * - stubs (optional): a line drawn from the shape to a port once it is in
+ *   use, for ports that sit away from the shape.
+ * - portRadius (optional): the size of the port discs, PORT_RADIUS by default.
+ * - marker (optional): true for a mark that exports no macro of its own (an
+ *   open end). It has no key letter, snaps to half squares (where stubs
+ *   end) rather than grid points, and is picked by a small area around it.
  */
 export const ATOM_GEOMETRY = {
     upwardTriangle: {
         shape: { kind: "polygon", points: UPWARD_POINTS, filled: false },
         ports: upwardPorts,
+        portSets: [["top", "bottomLeft", "bottomRight"], ["bottomMiddle"]],
     },
     upwardTriangleFilled: {
         shape: { kind: "polygon", points: UPWARD_POINTS, filled: true },
         ports: upwardPorts,
+        portSets: [["top", "bottomLeft", "bottomRight"], ["bottomMiddle"]],
     },
     downwardTriangle: {
         shape: { kind: "polygon", points: DOWNWARD_POINTS, filled: false },
         ports: downwardPorts,
+        portSets: [["bottom", "topLeft", "topRight"], ["topMiddle"]],
     },
     downwardTriangleFilled: {
         shape: { kind: "polygon", points: DOWNWARD_POINTS, filled: true },
         ports: downwardPorts,
+        portSets: [["bottom", "topLeft", "topRight"], ["topMiddle"]],
     },
     // Interactions follow their macros: \afiu is a cup whose legs go up,
-    // \afid a cap whose legs go down.
+    // \afid a cap whose legs go down. Both legs end vertically.
     upwardCurvedLine: {
-        shape: { kind: "path", d: "M10 20 Q25 30 40 20", filled: false },
-        ports: { left: { x: 10, y: 20 }, right: { x: 40, y: 20 } },
+        shape: { kind: "path", d: "M10 14 C10 33 40 33 40 14", filled: false },
+        ports: { left: { x: 10, y: 14, dir: UP }, right: { x: 40, y: 14, dir: UP } },
+        portSets: [["left", "right"]],
     },
     downwardCurvedLine: {
-        shape: { kind: "path", d: "M10 30 Q25 20 40 30", filled: false },
-        ports: { left: { x: 10, y: 30 }, right: { x: 40, y: 30 } },
+        shape: { kind: "path", d: "M10 36 C10 17 40 17 40 36", filled: false },
+        ports: { left: { x: 10, y: 36, dir: DOWN }, right: { x: 40, y: 36, dir: DOWN } },
+        portSets: [["left", "right"]],
     },
     circleFilled: {
         shape: { kind: "circle", cx: 25, cy: 25, r: CIRCLE_R, filled: true },
         ports: {
-            top: { x: 25, y: 25 - CIRCLE_R },
-            topLeft: { x: 25 - DIAG, y: 25 - DIAG },
-            topRight: { x: 25 + DIAG, y: 25 - DIAG },
-            bottom: { x: 25, y: 25 + CIRCLE_R },
-            bottomLeft: { x: 25 - DIAG, y: 25 + DIAG },
-            bottomRight: { x: 25 + DIAG, y: 25 + DIAG },
+            top: { x: 25, y: TOP_Y, dir: UP },
+            topLeft: { x: LEFT_X, y: TOP_Y, dir: UP },
+            topRight: { x: RIGHT_X, y: TOP_Y, dir: UP },
+            bottom: { x: 25, y: BOTTOM_Y, dir: DOWN },
+            bottomLeft: { x: LEFT_X, y: BOTTOM_Y, dir: DOWN },
+            bottomRight: { x: RIGHT_X, y: BOTTOM_Y, dir: DOWN },
         },
+        portSets: [["top", "bottomLeft", "bottomRight"], ["bottom", "topLeft", "topRight"]],
+        stubs: {
+            top: `M25 25 V${TOP_Y}`,
+            topLeft: legStub(LEFT_X, TOP_Y),
+            topRight: legStub(RIGHT_X, TOP_Y),
+            bottom: `M25 25 V${BOTTOM_Y}`,
+            bottomLeft: legStub(LEFT_X, BOTTOM_Y),
+            bottomRight: legStub(RIGHT_X, BOTTOM_Y),
+        },
+        portRadius: 2.2,
     },
+    // An open end: where an edge stops without an atom, as the free ends of
+    // a flow's inputs and outputs do. An edge can arrive from below (its
+    // bottom port) and another leave upwards (its top port), so a line can
+    // run through it, or a dotted arc can close the line off. Exports nothing.
+    openEnd: {
+        shape: { kind: "circle", cx: 25, cy: 25, r: 3, filled: false, guide: true },
+        ports: { top: { x: 25, y: 22, dir: UP }, bottom: { x: 25, y: 28, dir: DOWN } },
+        portSets: [["top", "bottom"]],
+        stubs: { top: "M25 25 V22", bottom: "M25 25 V28" },
+        portRadius: 1.8,
+        marker: true,
+    },
+    // Barred wire endpoints (\afbd, \afbu) and vertical ellipsis (\afvdj).
+    // Like openEnd they sit on stub ends, so they snap finely and use a
+    // compact selection box, but they export their own macros.
+    barDown: {
+        shape: { kind: "path", d: "M18 25 H32 M25 25 V20", filled: false },
+        ports: { top: { x: 25, y: 20, dir: UP } },
+        portSets: [["top"]],
+        portRadius: 1.8,
+        noStub: true,
+        snap: "half",
+        compact: true,
+    },
+    barUp: {
+        shape: { kind: "path", d: "M18 25 H32 M25 25 V30", filled: false },
+        ports: { bottom: { x: 25, y: 30, dir: DOWN } },
+        portSets: [["bottom"]],
+        portRadius: 1.8,
+        noStub: true,
+        snap: "half",
+        compact: true,
+    },
+    verticalEllipsis: {
+        shape: { kind: "dots", points: [[25, 20], [25, 25], [25, 30]], r: 1.1 },
+        ports: {},
+        portSets: [],
+        noStub: true,
+        snap: "quarter",
+        compact: true,
+    },
+};
+
+/**
+ * Vertical dual mapping for flipping atoms or the whole sheet (manual p. 31).
+ */
+export const VERTICAL_DUAL_ATOM = {
+    upwardTriangle: "downwardTriangle",
+    downwardTriangle: "upwardTriangle",
+    upwardTriangleFilled: "downwardTriangleFilled",
+    downwardTriangleFilled: "upwardTriangleFilled",
+    upwardCurvedLine: "downwardCurvedLine",
+    downwardCurvedLine: "upwardCurvedLine",
+    barUp: "barDown",
+    barDown: "barUp",
+};
+
+/**
+ * Vertical dual mapping for port names when an atom is flipped vertically.
+ */
+export const VERTICAL_DUAL_PORT = {
+    top: "bottom",
+    bottom: "top",
+    topLeft: "bottomLeft",
+    bottomLeft: "topLeft",
+    topRight: "bottomRight",
+    bottomRight: "topRight",
+    topMiddle: "bottomMiddle",
+    bottomMiddle: "topMiddle",
+    left: "left",
+    right: "right",
 };
 
 /** @returns {boolean} whether `type` is a known atom type */
 export const isAtomType = (type) => Object.prototype.hasOwnProperty.call(ATOM_GEOMETRY, type);
+
+/** @returns {boolean} whether `type` is a marker (exports no macro; see ATOM_GEOMETRY) */
+export const isMarker = (type) => isAtomType(type) && ATOM_GEOMETRY[type].marker === true;
+
+/** @returns {boolean} whether `type` has no stub of its own (edges reach (0,0) directly) */
+export const isNoStub = (type) => isAtomType(type) && (ATOM_GEOMETRY[type].marker === true || ATOM_GEOMETRY[type].noStub === true);
+
+/** @returns {boolean} whether `type` uses the compact selection box (markers and small structural marks) */
+export const isCompactMark = (type) => isAtomType(type) && (ATOM_GEOMETRY[type].marker === true || ATOM_GEOMETRY[type].compact === true);
 
 /* ---------- Vectors ---------- */
 
@@ -140,6 +272,58 @@ export const occupiedPorts = (graph, ignoreEdgeId) => {
 };
 
 /**
+ * The way a port's stub leaves its atom.
+ *
+ * @returns {number|null} UP (-1) or DOWN (1), as the sign of world y; null if unknown
+ */
+export const portDirection = (atom, port) => {
+    const geometry = atom && ATOM_GEOMETRY[atom.type];
+    const local = geometry && geometry.ports[port];
+    return local ? local.dir : null;
+};
+
+/**
+ * Whether `port` can join the ports already in use on an atom and still leave
+ * a combination one of the atom's macros draws.
+ *
+ * @param {string[][]} portSets - ATOM_GEOMETRY[type].portSets
+ * @param {Set<string>} inUse - the atom's ports already holding an edge
+ * @param {string} port
+ *
+ * @returns {boolean}
+ */
+export const canAddPort = (portSets, inUse, port) =>
+    portSets.some(set => set.includes(port) && [...inUse].every(used => set.includes(used)));
+
+/**
+ * The ports an edge can't attach to, as "atomId:port" keys: those already
+ * holding an edge, and those that would give their atom a combination of
+ * ports no macro draws (a dot's top with its top-left leg, say).
+ *
+ * @param {Object} graph
+ *
+ * @returns {Set<string>}
+ */
+export const unavailablePorts = (graph) => {
+    const inUse = {};
+    Object.values(graph.edges).forEach(edge => {
+        [edge.from, edge.to].forEach(end => {
+            if (!inUse[end.atom]) inUse[end.atom] = new Set();
+            inUse[end.atom].add(end.port);
+        });
+    });
+    const blocked = new Set();
+    Object.values(graph.atoms).forEach(atom => {
+        const geometry = ATOM_GEOMETRY[atom.type];
+        const used = inUse[atom.id] || new Set();
+        Object.keys(geometry.ports).forEach(port => {
+            if (used.has(port) || !canAddPort(geometry.portSets, used, port)) blocked.add(`${atom.id}:${port}`);
+        });
+    });
+    return blocked;
+};
+
+/**
  * The port nearest to a point, within a radius.
  *
  * @param {Object} graph
@@ -183,8 +367,9 @@ const chordFrame = (p0, p3) => {
 };
 
 /**
- * Converts a handle stored in the chord frame ({t, n}, both as fractions of
- * the chord length) to a world point.
+ * Converts a point in the chord frame ({t, n}, both as fractions of the chord
+ * length) to a world point. Edges store their handles in the port frame
+ * (below); the chord frame is for classifying curves and reading old saves.
  */
 export const handleToWorld = (handle, p0, p3) => {
     const { u, v, length } = chordFrame(p0, p3);
@@ -200,19 +385,73 @@ export const worldToHandle = (point, p0, p3) => {
     return { t: dot(r, u) / length, n: dot(r, v) / length };
 };
 
-/** Default handles: a straight edge. */
-export const STRAIGHT_HANDLES = { h1: { t: 1 / 3, n: 0 }, h2: { t: 2 / 3, n: 0 } };
+/*
+ * Edge handles live in the port frame of their own end: h1 at the edge's
+ * `from` port, h2 at its `to` port. `t` runs along the port's direction (up
+ * or down, the way its stub leaves the atom) and `n` sideways (+x, right),
+ * both as fractions of the edge's span (handleSpan). So an edge with n = 0 at
+ * both ends leaves each port the way its leg points, and stays that way, as
+ * a straight drop or an S-shaped jump, however its atoms move.
+ */
+
+/** Smallest span an edge's handles scale by, so an edge between level ports still has room to turn. */
+export const MIN_HANDLE_SPAN = GRID / 2;
+
+/** What an edge's handles scale by: the height between its ends, at least MIN_HANDLE_SPAN. */
+export const handleSpan = (p0, p3) => Math.max(Math.abs(p3.y - p0.y), MIN_HANDLE_SPAN);
 
 /**
- * World endpoints of an edge, derived from its atoms.
+ * World point of a handle in the port frame.
  *
- * @returns {{p0:{x,y}, p3:{x,y}}|null} null if an atom or port is missing
+ * @param {{t:number, n:number}} handle
+ * @param {{x:number, y:number}} port - the port's world position
+ * @param {number} dir - UP or DOWN
+ * @param {number} span - from handleSpan
+ */
+export const portHandleToWorld = (handle, port, dir, span) => ({
+    x: port.x + handle.n * span,
+    y: port.y + dir * handle.t * span,
+});
+
+/** Inverse of portHandleToWorld. */
+export const worldToPortHandle = (point, port, dir, span) => ({
+    t: ((point.y - port.y) * dir) / span,
+    n: (point.x - port.x) / span,
+});
+
+/** Default handles: each end leaves along its port's direction. */
+export const DEFAULT_HANDLES = { h1: { t: 0.4, n: 0 }, h2: { t: 0.4, n: 0 } };
+
+/**
+ * World endpoints of an edge, derived from its atoms, with the direction
+ * each port leaves in and the span its handles scale by.
+ *
+ * @returns {{p0, d0:number, p3, d3:number, span:number}|null} null if an atom or port is missing
  */
 export const edgeEndpoints = (graph, edge) => {
-    const p0 = portWorld(graph.atoms[edge.from.atom], edge.from.port);
-    const p3 = portWorld(graph.atoms[edge.to.atom], edge.to.port);
-    return p0 && p3 ? { p0, p3 } : null;
+    const from = graph.atoms[edge.from.atom];
+    const to = graph.atoms[edge.to.atom];
+    const p0 = portWorld(from, edge.from.port);
+    const p3 = portWorld(to, edge.to.port);
+    if (!p0 || !p3) return null;
+    return { p0, d0: portDirection(from, edge.from.port), p3, d3: portDirection(to, edge.to.port), span: handleSpan(p0, p3) };
 };
+
+/**
+ * The cubic Bézier between two ports, each left along its direction.
+ *
+ * @param {Object} ends - from edgeEndpoints
+ * @param {{t,n}} h1 - handle at p0, in its port frame
+ * @param {{t,n}} h2 - handle at p3, in its port frame
+ *
+ * @returns {{p0, p1, p2, p3}}
+ */
+export const portBezier = ({ p0, d0, p3, d3, span }, h1, h2) => ({
+    p0,
+    p1: portHandleToWorld(h1, p0, d0, span),
+    p2: portHandleToWorld(h2, p3, d3, span),
+    p3,
+});
 
 /**
  * The cubic Bézier of an edge in world space.
@@ -221,9 +460,24 @@ export const edgeEndpoints = (graph, edge) => {
  */
 export const edgeBezier = (graph, edge) => {
     const ends = edgeEndpoints(graph, edge);
-    if (!ends) return null;
-    const { p0, p3 } = ends;
-    return { p0, p1: handleToWorld(edge.h1, p0, p3), p2: handleToWorld(edge.h2, p0, p3), p3 };
+    return ends ? portBezier(ends, edge.h1, edge.h2) : null;
+};
+
+/**
+ * The curve shown while an edge is being drawn: it leaves its port the way
+ * a finished edge would, and arrives at the target port the same way (or
+ * straight at the pointer when there is no target yet).
+ *
+ * @param {{x,y}} origin - the start port's world position
+ * @param {number} dir - its direction
+ * @param {{x,y}} to - the target port or the pointer
+ * @param {number|null} toDir - the target port's direction, or null
+ *
+ * @returns {{p0, p1, p2, p3}}
+ */
+export const draftBezier = (origin, dir, to, toDir) => {
+    const ends = { p0: origin, d0: dir, p3: to, d3: toDir || 0, span: handleSpan(origin, to) };
+    return portBezier(ends, DEFAULT_HANDLES.h1, toDir ? DEFAULT_HANDLES.h2 : { t: 0, n: 0 });
 };
 
 /** Point on a cubic Bézier at parameter t. */
@@ -260,17 +514,57 @@ const fmt = (n) => (Math.round(n * 100) / 100).toString();
 export const bezierPath = ({ p0, p1, p2, p3 }) =>
     `M${fmt(p0.x)},${fmt(p0.y)}C${fmt(p1.x)},${fmt(p1.y)},${fmt(p2.x)},${fmt(p2.y)},${fmt(p3.x)},${fmt(p3.y)}`;
 
+/** Approximate arc length of a cubic Bézier, from a polyline of `samples` chords. */
+export const bezierLength = (b, samples = 16) => {
+    let total = 0;
+    let prev = b.p0;
+    for (let i = 1; i <= samples; i++) {
+        const p = bezierPoint(b, i / samples);
+        total += distance(prev, p);
+        prev = p;
+    }
+    return total;
+};
+
+/** Extra samples inside each tapered end, so the pinch is smooth on long edges. */
+const TAPER_SAMPLES = 8;
+
 /**
  * SVG path data for a curve offset sideways by `offset` world units, sampled
  * along the curve's normals so the two strokes of a double edge stay parallel
  * however the edge bends.
+ *
+ * With `taper` > 0, the offset eases to zero over roughly the last `taper`
+ * world units at each end, so both strokes of a double edge meet at the port
+ * rather than straddling it (one on top of the atom's line, one beside it).
+ *
+ * @param {Object} b - the curve, from edgeBezier
+ * @param {number} offset - sideways distance in world units (sign picks the side)
+ * @param {number} [samples=32] - evenly spaced samples along the whole curve
+ * @param {number} [taper=0] - length of the pinch at each end, in world units
+ *
+ * @returns {string} SVG path data
  */
-export const offsetPath = (b, offset, samples = 32) => {
-    const points = [];
-    for (let i = 0; i <= samples; i++) {
-        const t = i / samples;
-        points.push(add(bezierPoint(b, t), scale(bezierNormal(b, t), offset)));
+export const offsetPath = (b, offset, samples = 32, taper = 0) => {
+    const ts = [];
+    for (let i = 0; i <= samples; i++) ts.push(i / samples);
+
+    // The pinch, as a fraction of the curve's parameter (at most half of it).
+    const ramp = taper > 0 ? Math.min(0.5, taper / Math.max(bezierLength(b), 1e-6)) : 0;
+    if (ramp > 0) {
+        for (let i = 1; i < TAPER_SAMPLES; i++) {
+            ts.push(ramp * i / TAPER_SAMPLES, 1 - ramp * i / TAPER_SAMPLES);
+        }
+        ts.sort((x, y) => x - y);
     }
+    // Smoothstep from 0 at the ends to 1 once past the pinch.
+    const weight = (t) => {
+        if (ramp === 0) return 1;
+        const s = Math.min(1, Math.min(t, 1 - t) / ramp);
+        return s * s * (3 - 2 * s);
+    };
+
+    const points = ts.map(t => add(bezierPoint(b, t), scale(bezierNormal(b, t), offset * weight(t))));
     return points.map((p, i) => `${i ? "L" : "M"}${fmt(p.x)},${fmt(p.y)}`).join("");
 };
 
@@ -308,20 +602,26 @@ export const STRAIGHT_TOLERANCE = 0.05;
  * Classifies an edge's shape for the export. Deterministic, and the same
  * whichever end the edge was drawn from.
  *
- * - straight: both handles lie (nearly) on the chord
- * - s-curve / inverted-s-curve: the handles bend to opposite sides; s-curve
- *   when the handle nearer the start is on the positive (signed-area) side
+ * - straight: not bent by hand. Either both handles keep to their ports'
+ *   directions (n = 0, the default: the edge only follows its legs, and the
+ *   export bridges the stub ends as they lie), or both control points lie
+ *   (nearly) on the chord.
+ * - s-curve / inverted-s-curve: the control points bend to opposite sides
+ *   of the chord; s-curve when the one nearer the start is on the positive
+ *   (signed-area) side
  * - left-bulge / right-bulge: bends to one side and the curve reaches past
  *   both endpoints horizontally
  * - curved: any other bend
  *
- * @param {Object} edge - with h1 and h2 in the chord frame
+ * @param {Object} edge - with h1 and h2 in their port frames
  * @param {Object} b - the edge's Bézier, from edgeBezier
  *
  * @returns {'straight'|'curved'|'left-bulge'|'right-bulge'|'s-curve'|'inverted-s-curve'}
  */
 export const classifyCurvature = (edge, b) => {
-    const { h1, h2 } = edge;
+    if (Math.abs(edge.h1.n) < STRAIGHT_TOLERANCE && Math.abs(edge.h2.n) < STRAIGHT_TOLERANCE) return "straight";
+    const h1 = worldToHandle(b.p1, b.p0, b.p3);
+    const h2 = worldToHandle(b.p2, b.p0, b.p3);
     if (Math.abs(h1.n) < STRAIGHT_TOLERANCE && Math.abs(h2.n) < STRAIGHT_TOLERANCE) return "straight";
 
     if (Math.sign(h1.n) !== Math.sign(h2.n) &&
@@ -347,12 +647,29 @@ export const snap = (point) => ({
     y: Math.round(point.y / GRID) * GRID,
 });
 
+/** Snap step for markers: half a square, where stubs end (2 export units across, 4 up). */
+export const MARKER_STEP = GRID / 2;
+
 /**
  * @constant MARK_STEP
- * Snap step for frames and labels: a quarter square, which is 1 export unit
- * across and 2 up.
+ * Snap step for frames, expansions, labels and vertical ellipsis: a quarter
+ * square, which is 1 export unit across and 2 up.
  */
 export const MARK_STEP = GRID / 4;
+
+/** The snap step for an atom of `type`: a grid square, half square, or quarter square. */
+export const snapStep = (type) => {
+    const geometry = isAtomType(type) ? ATOM_GEOMETRY[type] : null;
+    if (geometry && geometry.snap === "quarter") return MARK_STEP;
+    if (geometry && (geometry.marker || geometry.snap === "half")) return MARKER_STEP;
+    return GRID;
+};
+
+/** Rounds a world point to where an atom of `type` may sit. */
+export const snapAtom = (type, point) => {
+    const step = snapStep(type);
+    return { x: Math.round(point.x / step) * step + 0, y: Math.round(point.y / step) * step + 0 };
+};
 
 /** Rounds a world point to the nearest quarter square (frames and labels). */
 export const snapMark = (point) => ({
@@ -368,11 +685,14 @@ export const toGrid = (point) => ({
 
 /**
  * The grid point nearest to `point` that no atom sits on, searching outward
- * ring by ring. Used to place new atoms without stacking them.
+ * ring by ring. Used to place new atoms without stacking them. Sub-grid
+ * marks (open ends, barred ends, vertical ellipses) go directly on their
+ * snapped point so they can sit right beside atoms or on stub ends.
  */
-export const freeGridPoint = (graph, point) => {
+export const freeGridPoint = (graph, point, type) => {
+    if (type && snapStep(type) < GRID) return snapAtom(type, point);
     const start = snap(point);
-    const taken = new Set(Object.values(graph.atoms).map(atom => {
+    const taken = new Set(Object.values(graph.atoms).filter(atom => snapStep(atom.type) === GRID).map(atom => {
         const s = snap(atom);
         return `${s.x},${s.y}`;
     }));

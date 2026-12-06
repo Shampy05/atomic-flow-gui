@@ -86,3 +86,13 @@ export const LATEX_MAP_CIRCLE = {
     'circleWithBottomTwoLines': "\\afcudn {}{}{}{}",
     'circleFilled': "\\afd",
 }
+
+/**
+ * @constant {Object} LATEX_MAP_MARKS - structural zero-argument marks from
+ * Virginia Lake Section 6.
+ */
+export const LATEX_MAP_MARKS = {
+    'barDown': "\\afbd",
+    'barUp': "\\afbu",
+    'verticalEllipsis': "\\afvdj",
+};

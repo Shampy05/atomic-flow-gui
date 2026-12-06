@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { v4 as uuidv4 } from "uuid";
 import {
-    edgeEndpoints, nearestPort, occupiedPorts, snap, snapMark, worldToHandle, STRAIGHT_TOLERANCE,
+    edgeEndpoints, handleToWorld, nearestPort, snapAtom, snapMark, unavailablePorts,
+    worldToHandle, worldToPortHandle, STRAIGHT_TOLERANCE,
 } from "../../graph/geometry";
 
 /** How close (screen px) a press must be to a port to start an edge. */
@@ -14,7 +15,7 @@ const PORT_SNAP = 22;
 const CLICK_SLOP = 3;
 
 /** Gestures that change the graph as they go, and end in one commit. */
-const COMMITTED = ["atom", "handle", "frameMove", "frameResize", "label"];
+const COMMITTED = ["atom", "handle", "frameMove", "frameResize", "expansionMove", "expansionResize", "expansionApex", "label"];
 
 /** Which corners each frame handle moves. */
 const CORNERS = { nw: ["x1", "y1"], ne: ["x2", "y1"], sw: ["x1", "y2"], se: ["x2", "y2"] };
@@ -25,8 +26,9 @@ const place = (point, free) => (free ? point : snapMark(point));
  * The sheet's pointer state machine. One gesture runs at a time, with the
  * pointer captured by the sheet's <svg> so it can't be lost mid-drag:
  *
- * - atom: press an atom's body, drag to move it. It snaps to the grid unless
- *   Alt is held. A press without movement just selects.
+ * - atom: press an atom's body, drag to move it. It snaps to the grid (an
+ *   open end to half squares) unless Alt is held. A press without movement
+ *   just selects.
  * - edge: press a free port, drag to another atom's free port. Releasing
  *   anywhere else cancels; nothing is left behind.
  * - handle: drag a tangent handle of the selected edge to bend that end.
@@ -115,11 +117,14 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
 
         const world = toWorld(e.clientX, e.clientY);
 
-        // 0. The frame tool is armed: draw a frame from here.
+        // 0. A drawing tool is armed: draw a frame or expansion from here.
         if (armed) {
             const start = place(world, e.altKey);
-            gesture.current = { kind: "frameDraw", start, background: armed === "frameShaded" };
-            setMarquee({ x1: start.x, y1: start.y, x2: start.x, y2: start.y });
+            const isExpansion = armed === "expansionDown" || armed === "expansionUp";
+            gesture.current = isExpansion
+                ? { kind: "expansionDraw", start, direction: armed === "expansionUp" ? "up" : "down" }
+                : { kind: "frameDraw", start, background: armed === "frameShaded" };
+            setMarquee({ kind: armed, x1: start.x, y1: start.y, x2: start.x, y2: start.y });
             onSelect(null);
             capture(e);
             return;
@@ -133,7 +138,21 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
             return;
         }
 
-        // 1b. A tangent handle of the selected edge.
+        // 1b. The apex or corner handle of the selected expansion.
+        const expApexEl = e.target.closest && e.target.closest("[data-expansion-apex]");
+        if (expApexEl && sel && sel.kind === "expansion" && (g.expansions || {})[sel.id]) {
+            gesture.current = { kind: "expansionApex", id: sel.id };
+            capture(e);
+            return;
+        }
+        const expCornerEl = e.target.closest && e.target.closest("[data-expansion-handle]");
+        if (expCornerEl && sel && sel.kind === "expansion" && (g.expansions || {})[sel.id]) {
+            gesture.current = { kind: "expansionResize", id: sel.id, corner: expCornerEl.getAttribute("data-expansion-handle") };
+            capture(e);
+            return;
+        }
+
+        // 1c. A tangent handle of the selected edge.
         const handleEl = e.target.closest && e.target.closest("[data-handle]");
         if (handleEl && sel && sel.kind === "edge" && g.edges[sel.id]) {
             gesture.current = { kind: "handle", id: sel.id, which: handleEl.getAttribute("data-handle") };
@@ -141,8 +160,8 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
             return;
         }
 
-        // 2. A free port: start drawing an edge.
-        const occupied = occupiedPorts(g);
+        // 2. A free port its atom can still use: start drawing an edge.
+        const occupied = unavailablePorts(g);
         const port = nearestPort(g, world, PORT_HIT / z, { occupied });
         if (port) {
             const from = { atom: port.atom, port: port.port };
@@ -192,7 +211,25 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
             return;
         }
 
-        // 5. A frame's border: select it and start a move.
+        // 5a. An expansion triangle: select it and start a move.
+        const expEl = e.target.closest && e.target.closest("[data-expansion]");
+        const exp = expEl && (g.expansions || {})[expEl.getAttribute("data-expansion")];
+        if (exp) {
+            gesture.current = {
+                kind: "expansionMove",
+                id: exp.id,
+                grab: { x: world.x - exp.x1, y: world.y - exp.y1 },
+                size: { x: exp.x2 - exp.x1, y: exp.y2 - exp.y1 },
+                apexOffset: exp.apexX - exp.x1,
+                press: { x: e.clientX, y: e.clientY },
+                moved: false,
+            };
+            onSelect({ kind: "expansion", id: exp.id });
+            capture(e);
+            return;
+        }
+
+        // 5b. A frame's border: select it and start a move.
         const frameEl = e.target.closest && e.target.closest("[data-frame]");
         const frame = frameEl && g.frames[frameEl.getAttribute("data-frame")];
         if (frame) {
@@ -232,33 +269,54 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
             if (!g.moved && Math.hypot(e.clientX - g.press.x, e.clientY - g.press.y) < CLICK_SLOP) return;
             g.moved = true;
             const free = { x: world.x - g.grab.x, y: world.y - g.grab.y };
-            const position = e.altKey ? free : snap(free);
+            const atom = current.atoms[g.id];
+            const position = e.altKey || !atom ? free : snapAtom(atom.type, free);
             dispatch({ type: "moveAtom", id: g.id, x: position.x, y: position.y, transient: true });
             return;
         }
 
-        if (g.kind === "label" || g.kind === "frameMove") {
+        if (g.kind === "label" || g.kind === "frameMove" || g.kind === "expansionMove") {
             if (!g.moved && Math.hypot(e.clientX - g.press.x, e.clientY - g.press.y) < CLICK_SLOP) return;
             g.moved = true;
             const at = place({ x: world.x - g.grab.x, y: world.y - g.grab.y }, e.altKey);
             if (g.kind === "label") {
                 dispatch({ type: "setLabel", id: g.id, x: at.x, y: at.y, transient: true });
-            } else {
+            } else if (g.kind === "frameMove") {
                 dispatch({ type: "setFrame", id: g.id, x1: at.x, y1: at.y, x2: at.x + g.size.x, y2: at.y + g.size.y, transient: true });
+            } else {
+                dispatch({
+                    type: "setExpansion",
+                    id: g.id,
+                    x1: at.x,
+                    y1: at.y,
+                    x2: at.x + g.size.x,
+                    y2: at.y + g.size.y,
+                    apexX: at.x + g.apexOffset,
+                    transient: true,
+                });
             }
             return;
         }
 
-        if (g.kind === "frameResize") {
+        if (g.kind === "frameResize" || g.kind === "expansionResize") {
             const at = place(world, e.altKey);
             const [kx, ky] = CORNERS[g.corner] || [];
-            if (kx) dispatch({ type: "setFrame", id: g.id, [kx]: at.x, [ky]: at.y, transient: true });
+            if (kx) {
+                const type = g.kind === "frameResize" ? "setFrame" : "setExpansion";
+                dispatch({ type, id: g.id, [kx]: at.x, [ky]: at.y, transient: true });
+            }
             return;
         }
 
-        if (g.kind === "frameDraw") {
+        if (g.kind === "expansionApex") {
             const at = place(world, e.altKey);
-            setMarquee({ x1: g.start.x, y1: g.start.y, x2: at.x, y2: at.y });
+            dispatch({ type: "setExpansion", id: g.id, apexX: at.x, transient: true });
+            return;
+        }
+
+        if (g.kind === "frameDraw" || g.kind === "expansionDraw") {
+            const at = place(world, e.altKey);
+            setMarquee(prev => ({ ...prev, x1: g.start.x, y1: g.start.y, x2: at.x, y2: at.y }));
             return;
         }
 
@@ -272,8 +330,15 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
             const edge = current.edges[g.id];
             const ends = edge && edgeEndpoints(current, edge);
             if (!ends) return;
-            const value = worldToHandle(world, ends.p0, ends.p3);
-            // Settle onto the chord when close, so straight edges are easy to get back.
+            const [port, dir] = g.which === "h1" ? [ends.p0, ends.d0] : [ends.p3, ends.d3];
+            // Settle onto the chord when close, so a straight diagonal (the
+            // strands of \afcx) is easy to get.
+            const onChord = worldToHandle(world, ends.p0, ends.p3);
+            const point = Math.abs(onChord.n) < STRAIGHT_TOLERANCE / 2
+                ? handleToWorld({ t: onChord.t, n: 0 }, ends.p0, ends.p3)
+                : world;
+            const value = worldToPortHandle(point, port, dir, ends.span);
+            // And onto the port's own direction, so the default way out is easy to get back.
             if (Math.abs(value.n) < STRAIGHT_TOLERANCE / 2) value.n = 0;
             dispatch({ type: "setEdgeHandle", id: g.id, which: g.which, value, transient: true });
         }
@@ -298,16 +363,21 @@ const useSheetPointer = ({ svgRef, graph, dispatch, zoom, selection, onSelect, o
             return;
         }
 
-        if (g.kind === "frameDraw") {
+        if (g.kind === "frameDraw" || g.kind === "expansionDraw") {
             const at = place(toWorld(e.clientX, e.clientY), e.altKey);
             gesture.current = null;
             setMarquee(null);
             const id = uuidv4();
             const rect = { x1: g.start.x, y1: g.start.y, x2: at.x, y2: at.y };
-            // A click without a drag draws nothing (the reducer refuses empty frames).
+            // A click without a drag draws nothing (the reducer refuses empty boxes).
             if (Math.abs(rect.x2 - rect.x1) >= 1 && Math.abs(rect.y2 - rect.y1) >= 1) {
-                dispatch({ type: "addFrame", id, ...rect, background: g.background });
-                onSelect({ kind: "frame", id });
+                if (g.kind === "frameDraw") {
+                    dispatch({ type: "addFrame", id, ...rect, background: g.background });
+                    onSelect({ kind: "frame", id });
+                } else {
+                    dispatch({ type: "addExpansion", id, ...rect, direction: g.direction });
+                    onSelect({ kind: "expansion", id });
+                }
                 onFrameDrawn(id);
             }
             return;

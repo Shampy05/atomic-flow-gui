@@ -6,7 +6,8 @@ import {
     LATEX_MAP_DOWNWARD_TRIANGLE_FILLED,
     LATEX_MAP_UPWARD_CURVED_LINE,
     LATEX_MAP_DOWNWARD_CURVED_LINE,
-    LATEX_MAP_CIRCLE
+    LATEX_MAP_CIRCLE,
+    LATEX_MAP_MARKS
 } from "./latexMapping/latexMapping";
 import {
     getLineDetails,
@@ -112,8 +113,10 @@ const lineAtPort = (connectedLines, SVG, port) => connectedLines.find(line =>
  *
  * @returns {boolean}
  */
-const carriesLabels = (line, SVG, port) => !line.labelledEnd
-    || (SVG && line.labelledEnd.svgId === SVG.id && line.labelledEnd.type === port);
+const carriesLabels = (line, SVG, port) => {
+    if (line.labelledEnd === null) return false;
+    return !line.labelledEnd || (SVG && line.labelledEnd.svgId === SVG.id && line.labelledEnd.type === port);
+};
 
 /**
  * @function buildLatexForShape
@@ -177,6 +180,7 @@ const buildLatexForShape = (shapeType, connectedLines, SVG) => {
             || LATEX_MAP_UPWARD_CURVED_LINE[shapeType]
             || LATEX_MAP_DOWNWARD_CURVED_LINE[shapeType]
             || LATEX_MAP_CIRCLE[shapeType]
+            || LATEX_MAP_MARKS[shapeType]
             || '';
     }
 
@@ -211,6 +215,7 @@ const EPSILON = 0.01;
  * Which macro draws an edge between the stub ends in `line.ends`, if any.
  * The atoms draw each edge's stubs; this macro bridges what's left.
  *
+ * - 'ellipse': a dotted edge, drawn as a dotted half ellipse (ellipseMacro)
  * - 'curl-left' / 'curl-right': the edge bulges past both ends
  * - 'segment': the stub ends are one above the other, joined by \\afv
  * - 'jump': the stub ends are offset sideways (an S-curve always is a jump)
@@ -218,13 +223,14 @@ const EPSILON = 0.01;
  *
  * @param {Object} line - an edge from toExportModel
  *
- * @returns {'curl-left'|'curl-right'|'segment'|'jump'|null}
+ * @returns {'ellipse'|'curl-left'|'curl-right'|'segment'|'jump'|null}
  */
 export const edgeKind = (line) => {
     if (!Array.isArray(line.ends)) return null;
     const [a, b] = line.ends;
     const dx = Math.abs(a.x - b.x);
     const dy = Math.abs(a.y - b.y);
+    if (line.type === 'dotted') return dx > EPSILON || dy > EPSILON ? 'ellipse' : null;
     if (line.curvature === 'left-bulge') return 'curl-left';
     if (line.curvature === 'right-bulge') return 'curl-right';
     if (line.curvature === 's-curve' || line.curvature === 'inverted-s-curve' || dx > EPSILON) return 'jump';
@@ -257,7 +263,7 @@ export const buildEdgeMacro = (line) => {
     if (!kind) return '';
     const [a, b] = line.ends;
     const height = Math.abs(a.y - b.y);
-    const { color, lineType } = getLineDetails(line);
+    const { label, color, lineType } = getLineDetails(line);
 
     let command;
     let args;
@@ -265,8 +271,15 @@ export const buildEdgeMacro = (line) => {
         command = kind === 'curl-left' ? 'afcl' : 'afcr';
         args = sizeArg(Math.max(1, Math.round(2 * (line.bulge || 0)))) + sizeArg(Math.round(height));
     } else if (kind === 'segment') {
-        command = 'afv';
-        args = sizeArg(height);
+        const hasLabels = Boolean((line.leftText || '').trim() || (line.rightText || '').trim());
+        const onSegment = hasLabels && (line.labelledEnd === null || line.labelPosition === 'top' || line.labelPosition === 'bottom');
+        if (onSegment) {
+            command = line.labelPosition === 'bottom' ? 'afvu' : 'afvd';
+            args = sizeArg(height) + label;
+        } else {
+            command = 'afv';
+            args = sizeArg(height);
+        }
     } else {
         const jump = jumpOf(line);
         command = jump.side === 'l' ? 'afjl' : 'afjr';
@@ -276,6 +289,29 @@ export const buildEdgeMacro = (line) => {
 
     return adjustLatexCommandForLineType(`${command} ${args}${color}`, lineType);
 }
+
+/**
+ * @function ellipseMacro
+ * A dotted edge's entry: xy-pic's half ellipse between its two ends,
+ * `(x1,y1);(x2,y2),{\\ellipse_{.}}`. The ellipse bows to the left of the
+ * way from the first point to the second (the `_` side, as in the manual's
+ * traced flows), so the ends are written in whichever order puts the edge's
+ * own bulge (its midpoint, `mid`) on that side. Unlike the other edge
+ * macros it isn't placed with `*`, and takes no colour or labels.
+ *
+ * @param {Object} line - an edge from toExportModel
+ *
+ * @returns {string} e.g. `(0,16);(4,16),{\\ellipse_{.}}`
+ */
+export const ellipseMacro = (line) => {
+    let [a, b] = line.ends;
+    const m = line.mid || { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    // Positive when m is to the left of a→b (y up).
+    const cross = (b.x - a.x) * (m.y - a.y) - (b.y - a.y) * (m.x - a.x);
+    if (cross < 0) [a, b] = [b, a];
+    const point = (p) => `(${Math.round(p.x * 100) / 100 + 0},${Math.round(p.y * 100) / 100 + 0})`;
+    return `${point(a)};${point(b)},{\\ellipse_{.}}`;
+};
 
 /**
  * @function jumpOf
@@ -409,6 +445,18 @@ function buildLatexEntry(SVG, lines) {
 const frameMacro = (frame) => `${frame.background ? 'affrb' : 'affr'} ${sizeArg(frame.width)}${sizeArg(frame.height)}`;
 
 /**
+ * @function expansionMacro
+ * An expansion triangle's macro: \\afexpd {halfWidth}{height}{offset} (apex
+ * at top) or \\afexpu (apex at bottom).
+ *
+ * @param {Object} exp - from toExportModel
+ *
+ * @returns {string}
+ */
+const expansionMacro = (exp) =>
+    `${exp.direction === 'up' ? 'afexpu' : 'afexpd'} ${sizeArg(exp.halfWidth)}${sizeArg(exp.height)}${sizeArg(exp.offset)}`;
+
+/**
  * @function labelMacro
  * A free label's macro: \\afll{text} puts the text left of its position,
  * \\aflr{text} right of it. The text goes in as typed (math mode).
@@ -424,15 +472,15 @@ const labelMacro = (label) => `${label.side === 'right' ? 'aflr' : 'afll'}{${lab
  * Returns each exported component with its own LaTeX entry, in export order,
  * so the interface can show exactly which macro every item produces: frames
  * first (a shaded frame is a background, so it must be drawn under what it
- * holds), then atoms, then the edges that need a macro of their own, then
- * labels. The entries are the same strings exportToLatex joins. Labels with
- * no text export nothing.
+ * holds), then expansions, then atoms, then the edges that need a macro of
+ * their own, then labels. The entries are the same strings exportToLatex
+ * joins. Labels with no text export nothing.
  *
  * @param {Array} SVGs - array of SVG objects
  * @param {Array} lines - array of line objects
- * @param {Object} [marks] - { frames, labels } from toExportModel
+ * @param {Object} [marks] - { frames, expansions, labels } from toExportModel
  *
- * @returns {Array} [{ id, kind: 'frame' | 'atom' | 'edge' | 'label', shapeType, latex }],
+ * @returns {Array} [{ id, kind: 'frame' | 'expansion' | 'atom' | 'edge' | 'label', shapeType, latex }],
  * where an edge's shapeType is `edge-` plus its edgeKind
  */
 export const latexEntries = (SVGs, lines, marks = {}) => {
@@ -440,15 +488,20 @@ export const latexEntries = (SVGs, lines, marks = {}) => {
         id: frame.id, kind: 'frame', shapeType: frame.background ? 'frame-shaded' : 'frame',
         latex: positioned(frame.gridCoordinates, frameMacro(frame)),
     }));
+    const expansions = (marks.expansions || []).map(exp => ({
+        id: exp.id, kind: 'expansion', shapeType: exp.direction === 'up' ? 'expansion-up' : 'expansion-down',
+        latex: positioned(exp.gridCoordinates, expansionMacro(exp)),
+    }));
     const atoms = SVGs.map(SVG => ({ id: SVG.id, kind: 'atom', shapeType: SVG.shapeType, latex: buildLatexEntry(SVG, lines) }));
     const crossed = crossings(lines);
     const edges = lines
         .filter(line => edgeKind(line) && !(crossed.get(line.id) || {}).merged)
         .map(line => {
             const crossing = crossed.get(line.id);
-            return crossing
-                ? { id: line.id, kind: 'edge', shapeType: 'edge-crossing', latex: positioned(line.gridCoordinates, crossing.macro) }
-                : { id: line.id, kind: 'edge', shapeType: `edge-${edgeKind(line)}`, latex: positioned(line.gridCoordinates, buildEdgeMacro(line)) };
+            const kind = edgeKind(line);
+            if (crossing) return { id: line.id, kind: 'edge', shapeType: 'edge-crossing', latex: positioned(line.gridCoordinates, crossing.macro) };
+            if (kind === 'ellipse') return { id: line.id, kind: 'edge', shapeType: 'edge-ellipse', latex: ellipseMacro(line) };
+            return { id: line.id, kind: 'edge', shapeType: `edge-${kind}`, latex: positioned(line.gridCoordinates, buildEdgeMacro(line)) };
         });
     const labels = (marks.labels || [])
         .filter(label => label.text.trim())
@@ -456,20 +509,47 @@ export const latexEntries = (SVGs, lines, marks = {}) => {
             id: label.id, kind: 'label', shapeType: `label-${label.side}`,
             latex: positioned(label.gridCoordinates, labelMacro(label)),
         }));
-    return [...frames, ...atoms, ...edges, ...labels];
+    return [...frames, ...expansions, ...atoms, ...edges, ...labels];
 }
+
+/** Supported Virginia Lake outer wrappers around \\af{...}. */
+export const EXPORT_WRAPPERS = ['none', 'trim', 'trimabove', 'trimbelow', 'raise', 'lower'];
+
+/**
+ * Inspects exported entries to report any extra LaTeX package options needed
+ * to compile (such as \\xyoption{arc} for dotted ellipses).
+ *
+ * @param {Array} entries - from latexEntries
+ * @returns {{ needsArc: boolean }}
+ */
+export const exportRequirements = (entries = []) => ({
+    needsArc: entries.some(entry => entry.shapeType === 'edge-ellipse'),
+});
 
 /**
  * exportToLatex is the main function that is called to export the diagram to
- * LaTeX: every item's entry (see latexEntries), joined inside \\af{...}.
+ * LaTeX: every item's entry (see latexEntries), joined inside \\af{...},
+ * optionally wrapped (\\aftrim, \\aflower, etc.) and locally scaled via
+ * \\afunit and \\afsetparams.
  *
  * @param {Array} SVGs - array of SVG objects
  * @param {Array} lines - array of line objects
- * @param {Object} [marks] - { frames, labels } from toExportModel
+ * @param {Object} [marks] - { frames, expansions, labels } from toExportModel
+ * @param {Object} [options] - { wrapper?: string, scale?: number }
  *
  * @returns {string} The LaTeX for the whole sheet.
  */
-export const exportToLatex = (SVGs, lines, marks) => {
+export const exportToLatex = (SVGs, lines, marks, options = {}) => {
     const entries = latexEntries(SVGs, lines, marks).map(entry => entry.latex);
-    return `\\af{\n${entries.join(';\n')}}`;
+    let body = `\\af{\n${entries.join(';\n')}}`;
+    const wrapper = options.wrapper;
+    if (wrapper && wrapper !== 'none' && EXPORT_WRAPPERS.includes(wrapper)) {
+        body = `\\af${wrapper}{${body}}`;
+    }
+    const scale = Number(options.scale);
+    if (Number.isFinite(scale) && scale > 0 && Math.abs(scale - 1) > 1e-6) {
+        const unit = Math.round(0.01 * scale * 100000) / 100000;
+        body = `{\\afunit=${unit}pt\\afsetparams\n${body}}`;
+    }
+    return body;
 }
