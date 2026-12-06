@@ -32,8 +32,8 @@ const SCALE_OPTIONS = [
  * @param {object} props
  * @param {Array} props.entries - per-item LaTeX entries from latexEntries()
  * @param {string} props.latex - the full exported LaTeX
- * @param {object|null} props.selection - the selected item, { kind, id }
- * @param {function} props.onSelect - receives a selection ({ kind, id }) or null
+ * @param {Array<{kind:string, id:string}>} props.selection - the selected items
+ * @param {function} props.onSelect - receives the next selection array
  * @param {'idle'|'copied'|'stale'|'error'} props.copyState
  * @param {function} props.onCopy - copies the LaTeX
  * @param {function} props.onClear - removes every atom, edge and mark
@@ -81,7 +81,16 @@ const SheetPanel = ({
                             // Key letters count atoms only, matching the marks on the sheet.
                             const key = entry.kind === "atom" ? keyFor(atomIndex++) : "—";
                             const selectable = entry.kind !== "edge";
-                            const pressed = !!selection && selection.kind === entry.kind && selection.id === entry.id;
+                            const pressed = selection.some(item => item.kind === entry.kind && item.id === entry.id);
+                            const toggleRow = (e) => {
+                                if (e.shiftKey || e.metaKey || e.ctrlKey) {
+                                    onSelect(pressed
+                                        ? selection.filter(item => !(item.kind === entry.kind && item.id === entry.id))
+                                        : [...selection, { kind: entry.kind, id: entry.id }]);
+                                } else {
+                                    onSelect(pressed && selection.length === 1 ? [] : [{ kind: entry.kind, id: entry.id }]);
+                                }
+                            };
                             const content = (
                                 <>
                                     <span className="index-row__key">{key}</span>
@@ -98,7 +107,7 @@ const SheetPanel = ({
                                             type="button"
                                             className="index-row"
                                             aria-pressed={pressed}
-                                            onClick={() => onSelect(pressed ? null : { kind: entry.kind, id: entry.id })}
+                                            onClick={toggleRow}
                                         >
                                             {content}
                                         </button>

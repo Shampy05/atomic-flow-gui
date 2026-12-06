@@ -6,7 +6,7 @@ import GridLayer from "../../components/Sheet/GridLayer";
 import {
     FrameView, FrameHandles, FramePreview,
     ExpansionView, ExpansionHandles, ExpansionPreview,
-    LabelView,
+    SelectPreview, LabelView,
 } from "../../components/Sheet/MarkViews";
 import { isEmptyGraph } from "../../graph/model";
 import useSheetPointer from "../../components/Sheet/useSheetPointer";
@@ -27,8 +27,8 @@ const clampZoom = (z) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
  * @param {object} props
  * @param {object} props.graph - the graph model
  * @param {function} props.dispatch - history dispatch
- * @param {object|null} props.selection - { kind: 'atom'|'edge', id }
- * @param {function} props.onSelect - receives a selection or null
+ * @param {Array<{kind:string, id:string}>} props.selection - selected items
+ * @param {function} props.onSelect - receives the next selection array
  * @param {object} props.view - { zoom, pan: {x, y} } with pan the world point at the centre
  * @param {function} props.setView - updates the view
  * @param {function} props.onDropAtom - (atomType, worldPoint) for palette drops
@@ -69,7 +69,7 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
 
     const panBy = (dx, dy) => setView(v => ({ ...v, pan: { x: v.pan.x + dx, y: v.pan.y + dy } }));
 
-    const { handlers, drawing, marquee, toWorld } = useSheetPointer({
+    const { handlers, drawing, marquee, panning, toWorld } = useSheetPointer({
         svgRef,
         graph,
         dispatch,
@@ -132,22 +132,31 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
         return byId;
     }, [graph]);
 
-    /** Atoms joined to the selected atom by an edge stay at full strength. */
-    const selectedAtom = selection && selection.kind === "atom" ? selection.id : null;
-    const connected = new Set();
-    if (selectedAtom) {
-        connected.add(selectedAtom);
+    const selectedByKind = useMemo(() => {
+        const sets = { atom: new Set(), edge: new Set(), frame: new Set(), expansion: new Set(), label: new Set() };
+        selection.forEach(item => {
+            if (sets[item.kind]) sets[item.kind].add(item.id);
+        });
+        return sets;
+    }, [selection]);
+
+    /** When one atom is selected, its neighbours stay at full strength; when several are selected, keep selected atoms and touching edges bright. */
+    const hasSelectedAtoms = selectedByKind.atom.size > 0;
+    const connected = new Set(selectedByKind.atom);
+    if (selectedByKind.atom.size === 1) {
+        const only = [...selectedByKind.atom][0];
         Object.values(graph.edges).forEach(edge => {
-            if (edge.from.atom === selectedAtom) connected.add(edge.to.atom);
-            if (edge.to.atom === selectedAtom) connected.add(edge.from.atom);
+            if (edge.from.atom === only) connected.add(edge.to.atom);
+            if (edge.to.atom === only) connected.add(edge.from.atom);
         });
     }
 
-    const selectedEdge = selection && selection.kind === "edge" ? graph.edges[selection.id] : null;
+    const single = selection.length === 1 ? selection[0] : null;
+    const selectedEdge = single && single.kind === "edge" ? graph.edges[single.id] : null;
     const selectedBezier = selectedEdge && edgeBezier(graph, selectedEdge);
 
-    const selectedFrame = selection && selection.kind === "frame" ? graph.frames[selection.id] : null;
-    const selectedExpansion = selection && selection.kind === "expansion" ? (graph.expansions || {})[selection.id] : null;
+    const selectedFrame = single && single.kind === "frame" ? graph.frames[single.id] : null;
+    const selectedExpansion = single && single.kind === "expansion" ? (graph.expansions || {})[single.id] : null;
 
     const onDoubleClick = (e) => {
         const markEl = e.target.closest && e.target.closest("[data-label], [data-frame], [data-expansion]");
@@ -169,7 +178,11 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
     };
 
     const isEmpty = isEmptyGraph(graph);
-    const cursor = drawing || tool ? "crosshair" : undefined;
+    const cursor = panning === "active"
+        ? "grabbing"
+        : panning === "ready"
+            ? "grab"
+            : (drawing || tool ? "crosshair" : undefined);
 
     return (
         <div ref={sheetRef} className="sheet" aria-label="Figure sheet">
@@ -180,8 +193,8 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
                         <ol>
                             <li>Drag an atom from the Atoms list onto the sheet. It lands on the nearest grid point.</li>
                             <li>Drag from one atom's node to another's to draw an edge, then set its colour, labels and line style.</li>
-                            <li>Click an edge and drag the handles at its ends to bend it. The LaTeX panel updates as you go.</li>
-                            <li>Pick Frame and drag on the sheet to box part of the flow; drop a Label to name it.</li>
+                            <li>Drag across the sheet to select multiple items, then drag to move them or press Delete to remove them.</li>
+                            <li>Pick Frame or Expansion and drag on the sheet; drop a Label to name it.</li>
                         </ol>
                     </div>
                 </div>
@@ -197,7 +210,7 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
                 <GridLayer view={visible} zoom={zoom} showLabels={!isEmpty} />
                 <g className="frames">
                     {graph.order.frames.map(id => (
-                        <FrameView key={id} frame={graph.frames[id]} selected={selectedFrame === graph.frames[id]} />
+                        <FrameView key={id} frame={graph.frames[id]} selected={selectedByKind.frame.has(id)} />
                     ))}
                 </g>
                 <g className="expansions">
@@ -205,7 +218,7 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
                         <ExpansionView
                             key={id}
                             expansion={graph.expansions[id]}
-                            selected={selectedExpansion === graph.expansions[id]}
+                            selected={selectedByKind.expansion.has(id)}
                         />
                     ))}
                 </g>
@@ -214,13 +227,16 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
                         const edge = graph.edges[id];
                         const bezier = edgeBezier(graph, edge);
                         if (!bezier) return null;
-                        const touches = !selectedAtom || edge.from.atom === selectedAtom || edge.to.atom === selectedAtom;
+                        const touches = !hasSelectedAtoms
+                            || selectedByKind.atom.has(edge.from.atom)
+                            || selectedByKind.atom.has(edge.to.atom)
+                            || selectedByKind.edge.has(id);
                         return (
                             <EdgeView
                                 key={id}
                                 edge={edge}
                                 bezier={bezier}
-                                selected={selectedEdge === edge}
+                                selected={selectedByKind.edge.has(id)}
                                 receded={!touches}
                             />
                         );
@@ -232,8 +248,8 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
                             key={id}
                             atom={graph.atoms[id]}
                             keyLabel={keys[id] || null}
-                            selected={selectedAtom === id}
-                            receded={!!selectedAtom && !connected.has(id)}
+                            selected={selectedByKind.atom.has(id)}
+                            receded={hasSelectedAtoms && !connected.has(id)}
                             occupied={occupied}
                             unavailable={unavailable}
                             drawing={drawing}
@@ -242,12 +258,14 @@ const Canvas = ({ graph, dispatch, selection, onSelect, view, setView, onDropAto
                 </g>
                 <g className="labels">
                     {graph.order.labels.map(id => (
-                        <LabelView key={id} label={graph.labels[id]} selected={!!selection && selection.kind === "label" && selection.id === id} />
+                        <LabelView key={id} label={graph.labels[id]} selected={selectedByKind.label.has(id)} />
                     ))}
                 </g>
-                {marquee && (marquee.kind === "expansionDown" || marquee.kind === "expansionUp"
-                    ? <ExpansionPreview marquee={marquee} />
-                    : <FramePreview marquee={marquee} />)}
+                {marquee && (marquee.kind === "select"
+                    ? <SelectPreview marquee={marquee} />
+                    : (marquee.kind === "expansionDown" || marquee.kind === "expansionUp"
+                        ? <ExpansionPreview marquee={marquee} />
+                        : <FramePreview marquee={marquee} />))}
                 {selectedFrame && <FrameHandles frame={selectedFrame} zoom={zoom} />}
                 {selectedExpansion && <ExpansionHandles expansion={selectedExpansion} zoom={zoom} />}
                 {drawing && (

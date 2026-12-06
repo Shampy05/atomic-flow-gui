@@ -217,3 +217,50 @@ describe("expansions and vertical inversion", () => {
         expect(graph.labels.l.y).toBe(50);
     });
 });
+
+describe("bulk selection actions", () => {
+    const reducer = withHistory(graphReducer);
+
+    it("moves a whole multi-selection in one undo step", () => {
+        const base = reduceAll(twoAtoms(), [
+            { type: "addEdge", id: "e", from: { atom: "a", port: "top" }, to: { atom: "b", port: "bottom" } },
+            { type: "addFrame", id: "f", x1: -50, y1: -250, x2: 50, y2: 50 },
+            { type: "addExpansion", id: "ex", x1: -50, y1: -100, x2: 50, y2: 0, apexX: 25, direction: "down" },
+            { type: "addLabel", id: "l", x: 25, y: -100, text: "a" },
+        ]);
+        const ids = { atoms: ["a", "b"], frames: ["f"], expansions: ["ex"], labels: ["l"] };
+
+        let state = initHistory(base);
+        state = reducer(state, { type: "moveSelection", ids, dx: 100, dy: 50, transient: true });
+        state = reducer(state, { type: "moveSelection", ids, dx: 100, dy: 50, transient: true });
+        state = reducer(state, { type: "commit" });
+
+        expect(state.past).toHaveLength(1);
+        expect(state.present.atoms.a).toMatchObject({ x: 200, y: 100 });
+        expect(state.present.atoms.b).toMatchObject({ x: 200, y: -100 });
+        expect(state.present.frames.f).toMatchObject({ x1: 150, y1: -150, x2: 250, y2: 150 });
+        expect(state.present.expansions.ex).toMatchObject({ x1: 150, y1: 0, x2: 250, y2: 100, apexX: 225 });
+        expect(state.present.labels.l).toMatchObject({ x: 225, y: 0 });
+
+        state = reducer(state, { type: "undo" });
+        expect(state.present).toEqual(base);
+    });
+
+    it("removes an entire selection (atoms, attached edges, frames, expansions, labels) in one step", () => {
+        const base = reduceAll(twoAtoms(), [
+            { type: "addAtom", id: "keep", atomType: "circleFilled", x: 300, y: 0 },
+            { type: "addEdge", id: "e", from: { atom: "a", port: "top" }, to: { atom: "b", port: "bottom" } },
+            { type: "addFrame", id: "f", x1: -50, y1: -250, x2: 50, y2: 50 },
+            { type: "addLabel", id: "l", x: 25, y: -100, text: "a" },
+        ]);
+        let state = initHistory(base);
+        state = reducer(state, {
+            type: "removeSelection",
+            items: [{ kind: "atom", id: "a" }, { kind: "frame", id: "f" }, { kind: "label", id: "l" }],
+        });
+        expect(state.present.order).toEqual({ atoms: ["b", "keep"], edges: [], frames: [], expansions: [], labels: [] });
+
+        state = reducer(state, { type: "undo" });
+        expect(state.present).toEqual(base);
+    });
+});

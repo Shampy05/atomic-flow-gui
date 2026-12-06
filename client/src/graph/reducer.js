@@ -19,11 +19,164 @@ const pick = (value, fallback) => (Number.isFinite(value) ? value : fallback);
 const flipLabelPos = (pos) => (pos === "top" ? "bottom" : pos === "bottom" ? "top" : pos);
 
 /**
- * Flips a single atom (or expansion) vertically in place, or mirrors the whole
- * sheet vertically (swapping up/down duals, ports, vertical segment labels,
- * frames, expansions, and labels) while keeping grid alignment intact.
+ * Translates all selected movable items (atoms, frames, expansions, labels) by
+ * `(dx, dy)` in one atomic reducer step. Edges move automatically with their atoms.
  */
-const flipVertical = (graph, targetId) => {
+const moveSelection = (graph, ids, dx, dy) => {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return graph;
+    const atomSet = new Set(ids.atoms || []);
+    const frameSet = new Set(ids.frames || []);
+    const expSet = new Set(ids.expansions || []);
+    const labelSet = new Set(ids.labels || []);
+    let changed = false;
+
+    const atoms = { ...graph.atoms };
+    atomSet.forEach(id => {
+        const atom = graph.atoms[id];
+        if (!atom) return;
+        atoms[id] = { ...atom, x: atom.x + dx, y: atom.y + dy };
+        changed = true;
+    });
+
+    const frames = { ...(graph.frames || {}) };
+    frameSet.forEach(id => {
+        const f = frames[id];
+        if (!f) return;
+        frames[id] = { ...f, x1: f.x1 + dx, y1: f.y1 + dy, x2: f.x2 + dx, y2: f.y2 + dy };
+        changed = true;
+    });
+
+    const expansions = { ...(graph.expansions || {}) };
+    expSet.forEach(id => {
+        const ex = expansions[id];
+        if (!ex) return;
+        expansions[id] = {
+            ...ex,
+            x1: ex.x1 + dx, y1: ex.y1 + dy,
+            x2: ex.x2 + dx, y2: ex.y2 + dy,
+            apexX: ex.apexX + dx,
+        };
+        changed = true;
+    });
+
+    const labels = { ...(graph.labels || {}) };
+    labelSet.forEach(id => {
+        const l = labels[id];
+        if (!l) return;
+        labels[id] = { ...l, x: l.x + dx, y: l.y + dy };
+        changed = true;
+    });
+
+    return changed ? { ...graph, atoms, frames, expansions, labels } : graph;
+};
+
+/**
+ * Removes every item in `items` (`[{ kind, id }]`) and any edges attached to
+ * deleted atoms in one atomic reducer step.
+ */
+const removeSelection = (graph, items = []) => {
+    if (!Array.isArray(items) || items.length === 0) return graph;
+    const drop = { atom: new Set(), edge: new Set(), frame: new Set(), expansion: new Set(), label: new Set() };
+    items.forEach(item => {
+        if (item && drop[item.kind]) drop[item.kind].add(item.id);
+    });
+
+    let changed = false;
+    const atoms = { ...graph.atoms };
+    drop.atom.forEach(id => { if (atoms[id]) { delete atoms[id]; changed = true; } });
+
+    const edges = {};
+    Object.values(graph.edges).forEach(edge => {
+        if (drop.edge.has(edge.id) || drop.atom.has(edge.from.atom) || drop.atom.has(edge.to.atom)) {
+            changed = true;
+        } else {
+            edges[edge.id] = edge;
+        }
+    });
+
+    const frames = { ...(graph.frames || {}) };
+    drop.frame.forEach(id => { if (frames[id]) { delete frames[id]; changed = true; } });
+
+    const expansions = { ...(graph.expansions || {}) };
+    drop.expansion.forEach(id => { if (expansions[id]) { delete expansions[id]; changed = true; } });
+
+    const labels = { ...(graph.labels || {}) };
+    drop.label.forEach(id => { if (labels[id]) { delete labels[id]; changed = true; } });
+
+    if (!changed) return graph;
+    return {
+        ...graph,
+        atoms,
+        edges,
+        frames,
+        expansions,
+        labels,
+        order: {
+            atoms: graph.order.atoms.filter(id => atoms[id]),
+            edges: graph.order.edges.filter(id => edges[id]),
+            frames: (graph.order.frames || []).filter(id => frames[id]),
+            expansions: (graph.order.expansions || []).filter(id => expansions[id]),
+            labels: (graph.order.labels || []).filter(id => labels[id]),
+        },
+    };
+};
+
+/**
+ * Flips a single atom (or expansion) vertically in place, mirrors a subset of
+ * selected items (`ids`), or mirrors the whole sheet vertically.
+ */
+const flipVertical = (graph, targetId, targetItems) => {
+    if (Array.isArray(targetItems) && targetItems.length > 1) {
+        const atomIds = new Set(targetItems.filter(i => i.kind === "atom" && graph.atoms[i.id]).map(i => i.id));
+        const frameIds = new Set(targetItems.filter(i => i.kind === "frame" && graph.frames[i.id]).map(i => i.id));
+        const expIds = new Set(targetItems.filter(i => i.kind === "expansion" && (graph.expansions || {})[i.id]).map(i => i.id));
+        const labelIds = new Set(targetItems.filter(i => i.kind === "label" && graph.labels[i.id]).map(i => i.id));
+
+        const ys = [];
+        const fullGrid = [...atomIds].map(id => graph.atoms[id]).filter(a => snapStep(a.type) === GRID);
+        (fullGrid.length > 0 ? fullGrid : [...atomIds].map(id => graph.atoms[id])).forEach(a => ys.push(a.y));
+        if (fullGrid.length === 0) {
+            frameIds.forEach(id => ys.push(graph.frames[id].y1, graph.frames[id].y2));
+            expIds.forEach(id => ys.push(graph.expansions[id].y1, graph.expansions[id].y2));
+            labelIds.forEach(id => ys.push(graph.labels[id].y));
+        }
+        if (ys.length === 0) return graph;
+        const sumY = Math.min(...ys) + Math.max(...ys);
+
+        const atoms = { ...graph.atoms };
+        atomIds.forEach(id => {
+            const a = atoms[id];
+            atoms[id] = { ...a, type: VERTICAL_DUAL_ATOM[a.type] || a.type, y: sumY - a.y };
+        });
+        const edges = { ...graph.edges };
+        Object.values(graph.edges).forEach(edge => {
+            const flipFrom = atomIds.has(edge.from.atom);
+            const flipTo = atomIds.has(edge.to.atom);
+            if (!flipFrom && !flipTo) return;
+            edges[edge.id] = {
+                ...edge,
+                from: flipFrom ? { ...edge.from, port: VERTICAL_DUAL_PORT[edge.from.port] || edge.from.port } : edge.from,
+                to: flipTo ? { ...edge.to, port: VERTICAL_DUAL_PORT[edge.to.port] || edge.to.port } : edge.to,
+                labelPosition: flipFrom && flipTo ? flipLabelPos(edge.labelPosition || "auto") : (edge.labelPosition || "auto"),
+            };
+        });
+        const frames = { ...(graph.frames || {}) };
+        frameIds.forEach(id => {
+            const f = frames[id];
+            frames[id] = { ...f, y1: sumY - f.y2, y2: sumY - f.y1 };
+        });
+        const expansions = { ...(graph.expansions || {}) };
+        expIds.forEach(id => {
+            const ex = expansions[id];
+            expansions[id] = { ...ex, y1: sumY - ex.y2, y2: sumY - ex.y1, direction: ex.direction === "up" ? "down" : "up" };
+        });
+        const labels = { ...(graph.labels || {}) };
+        labelIds.forEach(id => {
+            const l = labels[id];
+            labels[id] = { ...l, y: sumY - l.y };
+        });
+        return { ...graph, atoms, edges, frames, expansions, labels };
+    }
     if (targetId) {
         const atom = graph.atoms[targetId];
         if (atom) {
@@ -290,8 +443,14 @@ export const graphReducer = (graph, action) => {
             };
         }
 
+        case "moveSelection":
+            return moveSelection(graph, action.ids || {}, action.dx, action.dy);
+
+        case "removeSelection":
+            return removeSelection(graph, action.items);
+
         case "flipVertical":
-            return flipVertical(graph, action.id);
+            return flipVertical(graph, action.id, action.items);
 
         case "addLabel": {
             const { id, x, y } = action;

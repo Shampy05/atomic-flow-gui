@@ -20,9 +20,6 @@ const historyReducer = withHistory(graphReducer);
 /** The graph collection holding each kind of selectable item. */
 const COLLECTION = { atom: "atoms", edge: "edges", frame: "frames", expansion: "expansions", label: "labels" };
 
-/** The action that removes each kind of item. */
-const REMOVE = { atom: "removeAtom", edge: "removeEdge", frame: "removeFrame", expansion: "removeExpansion", label: "removeLabel" };
-
 /** Delay before an edit is written to the browser's storage. */
 const AUTOSAVE_DELAY = 300;
 
@@ -45,7 +42,7 @@ const Layout = () => {
     const [history, dispatch] = useReducer(historyReducer, undefined, () => initHistory(loadGraph()));
     const graph = history.present;
 
-    const [rawSelection, setSelection] = useState(null);
+    const [rawSelection, setSelection] = useState([]);
     const [view, setView] = useState({ zoom: 1, pan: { x: 0, y: 0 } });
     const [editingEdge, setEditingEdge] = useState(null);
     // { id } for an existing label, or { isNew: true, x, y } for one being placed.
@@ -59,11 +56,11 @@ const Layout = () => {
     const copiedTimer = useRef(null);
     const [justCopied, setJustCopied] = useState(false);
 
-    // A selection can outlive its item (undo, delete); drop it then.
-    const selection = rawSelection && (graph[COLLECTION[rawSelection.kind]] || {})[rawSelection.id]
-        ? rawSelection
-        : null;
-    const selectedAtom = selection && selection.kind === "atom" ? selection.id : null;
+    // Selections can outlive their items (undo, delete); drop missing ones.
+    const selection = useMemo(
+        () => rawSelection.filter(item => item && (graph[COLLECTION[item.kind]] || {})[item.id]),
+        [rawSelection, graph]
+    );
 
     const exportModel = useMemo(
         () => toExportModel(graph, { normalizeOrigin: exportOptions.normalizeOrigin }),
@@ -109,7 +106,7 @@ const Layout = () => {
         const id = uuidv4();
         const position = freeGridPoint(graph, point, atomType);
         dispatch({ type: "addAtom", id, atomType, x: position.x, y: position.y });
-        setSelection({ kind: "atom", id });
+        setSelection([{ kind: "atom", id }]);
     }, [graph]);
 
     /** Place an atom without dragging: at the centre of the view. */
@@ -131,7 +128,7 @@ const Layout = () => {
 
     const handleClear = () => {
         dispatch({ type: "clear" });
-        setSelection(null);
+        setSelection([]);
         setCopiedLatex(null);
         setCopyError(false);
     };
@@ -146,7 +143,7 @@ const Layout = () => {
         if (editingLabel.isNew) {
             const id = uuidv4();
             dispatch({ type: "addLabel", id, x: editingLabel.x, y: editingLabel.y, text, side });
-            setSelection({ kind: "label", id });
+            setSelection([{ kind: "label", id }]);
         } else {
             dispatch({ type: "setLabel", id: editingLabel.id, text, side });
         }
@@ -169,8 +166,13 @@ const Layout = () => {
     };
 
     const handleFlipVertical = useCallback(() => {
-        const targetId = selection && (selection.kind === "atom" || selection.kind === "expansion")
-            ? selection.id
+        if (selection.length > 1) {
+            dispatch({ type: "flipVertical", items: selection });
+            return;
+        }
+        const single = selection.length === 1 ? selection[0] : null;
+        const targetId = single && (single.kind === "atom" || single.kind === "expansion")
+            ? single.id
             : undefined;
         dispatch({ type: "flipVertical", id: targetId });
     }, [selection]);
@@ -187,10 +189,11 @@ const Layout = () => {
     useEffect(() => { setCopyError(false); }, [latex]);
 
     /**
-     * Keyboard: Esc disarms the frame tool, then deselects; Delete/Backspace
-     * removes the selection; arrows move the selected atom one grid square;
-     * Enter edits the selected edge, label or frame; F arms the frame tool;
-     * ⌘/Ctrl+Z undoes and ⌘/Ctrl+Shift+Z (or Ctrl+Y) redoes; C copies the
+     * Keyboard: Esc disarms the draw tool, then deselects; Delete/Backspace
+     * removes the selection; arrows move selected items one grid square;
+     * Enter edits a single selected edge, label, frame or expansion; F arms
+     * the frame tool; V flips the selection or whole sheet; ⌘/Ctrl+A selects
+     * all; ⌘/Ctrl+Z undoes and ⌘/Ctrl+Shift+Z (or Ctrl+Y) redoes; C copies the
      * LaTeX. Nothing fires while typing in a field or with a dialog open.
      */
     useEffect(() => {
@@ -209,34 +212,53 @@ const Layout = () => {
                 dispatch({ type: "redo" });
                 return;
             }
+            if (mod && key === "a") {
+                e.preventDefault();
+                const all = [
+                    ...(graph.order.atoms || []).map(id => ({ kind: "atom", id })),
+                    ...(graph.order.edges || []).map(id => ({ kind: "edge", id })),
+                    ...(graph.order.frames || []).map(id => ({ kind: "frame", id })),
+                    ...(graph.order.expansions || []).map(id => ({ kind: "expansion", id })),
+                    ...(graph.order.labels || []).map(id => ({ kind: "label", id })),
+                ];
+                setSelection(all);
+                return;
+            }
             if (mod || e.altKey) return;
+
+            const single = selection.length === 1 ? selection[0] : null;
 
             if (e.key === "Escape" && tool) {
                 setTool(null);
-            } else if (e.key === "Escape" && selection) {
-                setSelection(null);
-            } else if ((e.key === "Delete" || e.key === "Backspace") && selection) {
+            } else if (e.key === "Escape" && selection.length > 0) {
+                setSelection([]);
+            } else if ((e.key === "Delete" || e.key === "Backspace") && selection.length > 0) {
                 e.preventDefault();
-                dispatch({ type: REMOVE[selection.kind], id: selection.id });
-                setSelection(null);
-            } else if (e.key === "Enter" && selection && selection.kind !== "atom") {
+                dispatch({ type: "removeSelection", items: selection });
+                setSelection([]);
+            } else if (e.key === "Enter" && single && single.kind !== "atom") {
                 e.preventDefault();
-                if (selection.kind === "edge") setEditingEdge({ id: selection.id, isNew: false });
-                else if (selection.kind === "label") setEditingLabel({ id: selection.id });
-                else if (selection.kind === "expansion") setEditingExpansion({ id: selection.id });
-                else setEditingFrame({ id: selection.id });
+                if (single.kind === "edge") setEditingEdge({ id: single.id, isNew: false });
+                else if (single.kind === "label") setEditingLabel({ id: single.id });
+                else if (single.kind === "expansion") setEditingExpansion({ id: single.id });
+                else setEditingFrame({ id: single.id });
             } else if (key === "f") {
                 e.preventDefault();
                 setTool(t => (t === "frame" ? null : "frame"));
             } else if (key === "v") {
                 e.preventDefault();
                 handleFlipVertical();
-            } else if (e.key.startsWith("Arrow") && selectedAtom) {
+            } else if (e.key.startsWith("Arrow") && selection.some(item => item.kind !== "edge")) {
                 e.preventDefault();
-                const atom = graph.atoms[selectedAtom];
                 const dx = { ArrowLeft: -GRID, ArrowRight: GRID }[e.key] || 0;
                 const dy = { ArrowUp: -GRID, ArrowDown: GRID }[e.key] || 0;
-                dispatch({ type: "moveAtom", id: atom.id, x: atom.x + dx, y: atom.y + dy });
+                const ids = {
+                    atoms: selection.filter(i => i.kind === "atom").map(i => i.id),
+                    frames: selection.filter(i => i.kind === "frame").map(i => i.id),
+                    expansions: selection.filter(i => i.kind === "expansion").map(i => i.id),
+                    labels: selection.filter(i => i.kind === "label").map(i => i.id),
+                };
+                dispatch({ type: "moveSelection", ids, dx, dy });
             } else if (key === "c") {
                 e.preventDefault();
                 handleCopy();
@@ -244,7 +266,7 @@ const Layout = () => {
         };
         document.addEventListener("keydown", onKey);
         return () => document.removeEventListener("keydown", onKey);
-    }, [selection, selectedAtom, graph, editingEdge, editingLabel, editingFrame, editingExpansion, tool, handleCopy, handleFlipVertical]);
+    }, [selection, graph, editingEdge, editingLabel, editingFrame, editingExpansion, tool, handleCopy, handleFlipVertical]);
 
     const editedEdge = editingEdge && graph.edges[editingEdge.id];
     const editedLabel = editingLabel && (editingLabel.isNew ? editingLabel : graph.labels[editingLabel.id]);
@@ -267,7 +289,7 @@ const Layout = () => {
             <main className="stage">
                 <div className="stage__caption">
                     <span>Figure sheet · keys, nodes and handles are editing marks and don't print</span>
-                    <span>Origin at the centre · square = 4 × 8 LaTeX units · drag sheet to pan</span>
+                    <span>Origin at the centre · square = 4 × 8 LaTeX units · drag to select · Space+drag or scroll to pan</span>
                 </div>
                 <Canvas
                     graph={graph}

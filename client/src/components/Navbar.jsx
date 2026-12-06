@@ -71,9 +71,12 @@ const Navbar = ({ atomCount, edgeCount, isEmpty, zoomLevel, onZoomIn, onZoomOut,
                     <div className="shortcuts__panel" id="shortcuts-panel" role="dialog" aria-label="Keyboard shortcuts">
                         <h2>Shortcuts</h2>
                         <dl>
+                            <dt><kbd>Drag</kbd></dt><dd>Select items in a box (<kbd>Shift</kbd> to add)</dd>
+                            <dt><kbd>Space</kbd> + drag</dt><dd>Pan the sheet (or two-finger scroll)</dd>
+                            <dt><kbd>⌘A</kbd></dt><dd>Select all items on the sheet</dd>
                             <dt><kbd>Enter</kbd></dt><dd>Add the focused atom to the centre of the view, or edit the selected edge</dd>
-                            <dt><kbd>Delete</kbd> <kbd>⌫</kbd></dt><dd>Remove the selected edge, or the selected atom and its edges</dd>
-                            <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move the selected atom one grid square</dd>
+                            <dt><kbd>Delete</kbd> <kbd>⌫</kbd></dt><dd>Remove all selected items (and attached edges)</dd>
+                            <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move the selection one grid square</dd>
                             <dt><kbd>Alt</kbd> + drag</dt><dd>Move an atom off the grid</dd>
                             <dt><kbd>F</kbd></dt><dd>Arm the frame tool</dd>
                             <dt><kbd>V</kbd></dt><dd>Flip the selected atom/expansion, or invert the sheet vertically</dd>
