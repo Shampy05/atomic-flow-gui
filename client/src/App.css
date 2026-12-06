@@ -317,6 +317,20 @@ kbd {
     outline-offset: -2px;
 }
 
+.atom-list + .section-title {
+    padding-top: 20px;
+    border-top: 1px solid var(--chalk-hair);
+}
+
+.atom-row[aria-pressed] {
+    cursor: pointer;
+}
+
+.atom-row[aria-pressed="true"] {
+    background: var(--slate-raised);
+    box-shadow: inset 3px 0 0 var(--chalk-yellow);
+}
+
 .atom-row[aria-disabled="true"] {
     cursor: not-allowed;
     opacity: 0.5;
@@ -364,6 +378,18 @@ kbd {
 
 .chalk-fill {
     fill: var(--chalk);
+}
+
+.chalk-shade {
+    fill: var(--chalk);
+    fill-opacity: 0.18;
+}
+
+.chalk-text {
+    fill: var(--chalk);
+    font: italic 22px var(--font-math);
+    text-anchor: end;
+    dominant-baseline: central;
 }
 
 /* ---------- Stage and sheet ---------- */
@@ -443,44 +469,74 @@ kbd {
     margin-top: 4px;
 }
 
-/* Atoms on the sheet */
-
-.placed {
-    transition: opacity 200ms var(--ease-out);
+.sheet-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
 }
 
-.placed--receded {
+.sheet-grid line {
+    vector-effect: non-scaling-stroke;
+}
+
+/* Atoms on the sheet */
+
+.atom {
+    transition: opacity 200ms var(--ease-out);
+    cursor: grab;
+}
+
+.atom--receded {
     opacity: 0.32;
 }
 
-.placed__mark {
-    position: absolute;
-    inset: 6px;
-    border: 1.5px dashed var(--sheet-mark);
-    border-radius: 3px;
+.atom-hit {
+    fill: transparent;
+}
+
+.atom-shape {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 1;
+    stroke-linejoin: miter;
+}
+
+.atom-shape--filled {
+    fill: var(--ink);
+}
+
+.atom-mark {
+    fill: none;
+    stroke: var(--sheet-mark);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 4;
+    vector-effect: non-scaling-stroke;
     pointer-events: none;
 }
 
-.placed__key {
-    position: absolute;
-    top: -2px;
-    left: -2px;
-    min-width: 20px;
-    padding: 2px 5px;
-    background: var(--sheet-mark);
-    color: var(--chalk);
-    border-radius: 3px;
-    font: 700 11px / 1.2 var(--font-ui);
-    text-align: center;
+.atom-key {
     pointer-events: none;
-    transform: translate(-30%, -30%);
 }
 
-.placed--selected .placed__key {
-    color: var(--chalk-yellow);
+.atom-key rect {
+    fill: var(--sheet-mark);
 }
 
-/* Nodes and edge editing handles */
+.atom-key text {
+    fill: var(--chalk);
+    font: 700 11px var(--font-ui);
+    text-anchor: middle;
+}
+
+.atom--selected .atom-key text {
+    fill: var(--chalk-yellow);
+}
+
+/* Nodes (ports) and edge editing handles */
 
 .node {
     fill: var(--sheet-mark);
@@ -493,38 +549,168 @@ kbd {
     fill-opacity: 1;
 }
 
-.node.active-drag:hover {
+.node--occupied {
+    fill-opacity: 0.2;
+    cursor: inherit;
+}
+
+.node--candidate {
+    fill: #1d6b4a;
+    fill-opacity: 0.45;
+}
+
+.node--target,
+.node--target:hover {
     fill: #1d6b4a;
     fill-opacity: 1;
 }
 
 .edge {
     transition: opacity 200ms var(--ease-out);
+    cursor: pointer;
 }
 
 .edge--receded {
     opacity: 0.25;
 }
 
+.edge-stroke {
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+
+.edge-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 14;
+    vector-effect: non-scaling-stroke;
+}
+
+.edge--selected .edge-hit {
+    stroke: var(--sheet-mark);
+    stroke-opacity: 0.12;
+}
+
 .edge-label {
     font: italic 16px var(--font-math);
     fill: var(--ink);
+    text-anchor: middle;
+    dominant-baseline: central;
+    pointer-events: none;
+}
+
+.edge-preview {
+    stroke: var(--sheet-mark);
+    stroke-width: 1.5;
+    stroke-dasharray: 4 4;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
 }
 
 .edge-handle {
     fill: #ffffff;
     stroke: var(--sheet-mark);
     stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
     cursor: move;
-}
-
-.edge-handle--control {
-    fill: var(--sheet-mark);
 }
 
 .edge-guide {
     stroke: #9aa29d;
     stroke-dasharray: 3 3;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+}
+
+/* Frames and labels on the sheet */
+
+.frame-shape {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 1.5;
+    pointer-events: none;
+}
+
+.frame-shape--shaded {
+    fill: var(--ink);
+    fill-opacity: 0.12;
+    stroke-width: 0.6;
+}
+
+.frame-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 12;
+    vector-effect: non-scaling-stroke;
+    pointer-events: stroke;
+    cursor: move;
+}
+
+.frame--selected .frame-hit {
+    stroke: var(--sheet-mark);
+    stroke-opacity: 0.12;
+}
+
+.frame-handle {
+    fill: #ffffff;
+    stroke: var(--sheet-mark);
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+
+.frame-handle--nw,
+.frame-handle--se {
+    cursor: nwse-resize;
+}
+
+.frame-handle--ne,
+.frame-handle--sw {
+    cursor: nesw-resize;
+}
+
+.frame-preview {
+    fill: var(--sheet-mark);
+    fill-opacity: 0.05;
+    stroke: var(--sheet-mark);
+    stroke-width: 1.5;
+    stroke-dasharray: 4 4;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+}
+
+.label {
+    cursor: grab;
+}
+
+.label-hit {
+    fill: transparent;
+}
+
+.label-mark {
+    fill: none;
+    stroke: var(--sheet-mark);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 4;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+}
+
+.label-point {
+    fill: var(--sheet-mark);
+    fill-opacity: 0.45;
+    pointer-events: none;
+}
+
+.label-text {
+    font: italic 18px var(--font-math);
+    fill: var(--ink);
+    dominant-baseline: central;
+    pointer-events: none;
+}
+
+.label--empty .label-text {
+    fill: #9aa29d;
 }
 
 /* ---------- Right panel ---------- */

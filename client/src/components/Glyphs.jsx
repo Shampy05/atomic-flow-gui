@@ -2,8 +2,7 @@ import React from "react";
 
 /*
  * Chalk drawings of each atom for the palette, and the small icon set used in
- * the shell. Everything is drawn with paths (no <circle> elements): the line
- * editor attaches drag behaviour to every <circle> in the document.
+ * the shell.
  */
 
 const DOT = (cx, cy, r) =>
@@ -14,9 +13,12 @@ const ATOM_PATHS = {
     downwardTriangle: { d: "M7 5 L49 5 L28 39 Z" },
     upwardTriangleFilled: { d: "M28 5 L49 39 L7 39 Z", filled: true },
     downwardTriangleFilled: { d: "M7 5 L49 5 L28 39 Z", filled: true },
-    upwardCurvedLine: { d: "M6 30 Q28 8 50 30" },
-    downwardCurvedLine: { d: "M6 14 Q28 36 50 14" },
+    upwardCurvedLine: { d: "M6 14 Q28 36 50 14" },   // cup: \afiu, legs up
+    downwardCurvedLine: { d: "M6 30 Q28 8 50 30" },  // cap: \afid, legs down
     circleFilled: { d: DOT(28, 22, 9), filled: true },
+    frame: { d: "M8 7 H48 V37 H8 Z" },                 // \affr
+    frameShaded: { d: "M8 7 H48 V37 H8 Z", shaded: true }, // \affrb
+    label: { d: DOT(38, 22, 2.5), filled: true, text: { x: 31, y: 22, value: "a" } }, // \afll: text left of a point
 };
 
 /**
@@ -30,7 +32,8 @@ export const AtomGlyph = ({ type }) => {
     if (!shape) return null;
     return (
         <svg viewBox="0 0 56 44" aria-hidden="true" focusable="false">
-            <path className={shape.filled ? "chalk-stroke chalk-fill" : "chalk-stroke"} d={shape.d} />
+            <path className={["chalk-stroke", shape.filled && "chalk-fill", shape.shaded && "chalk-shade"].filter(Boolean).join(" ")} d={shape.d} />
+            {shape.text && <text className="chalk-text" x={shape.text.x} y={shape.text.y}>{shape.text.value}</text>}
         </svg>
     );
 };

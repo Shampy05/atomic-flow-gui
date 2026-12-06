@@ -6,7 +6,6 @@ import {themeSettings} from "theme";
 import {useMemo} from "react";
 import {BrowserRouter, Navigate, Route, Routes} from "react-router-dom";
 import Layout from "scenes/layout";
-import Canvas from "scenes/canvas";
 
 /**
  * Main app component that renders the layout and canvas scenes. 
@@ -23,8 +22,7 @@ function App() {
                 <CssBaseline />
                 <Routes>
                     <Route path="/" element={<Layout />} />
-                    <Route path="/" element={<Navigate to="/canvas" replace />} />
-                    <Route path="/canvas" element={<Canvas />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
             </ThemeProvider>
         </BrowserRouter>

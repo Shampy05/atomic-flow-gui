@@ -1,0 +1,12 @@
+{
+  "short_name": "Atomic Builder",
+  "name": "Atomic Builder",
+  "icons": [
+    { "src": "favicon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "favicon-512.png", "type": "image/png", "sizes": "512x512" }
+  ],
+  "start_url": ".",
+  "display": "standalone",
+  "theme_color": "#22302a",
+  "background_color": "#22302a"
+}

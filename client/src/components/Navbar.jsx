@@ -65,9 +65,12 @@ const Navbar = ({ atomCount, edgeCount, zoomLevel, onZoomIn, onZoomOut, onSnapTo
                     <div className="shortcuts__panel" id="shortcuts-panel" role="dialog" aria-label="Keyboard shortcuts">
                         <h2>Shortcuts</h2>
                         <dl>
-                            <dt><kbd>Enter</kbd></dt><dd>Add the focused atom to the centre of the sheet</dd>
-                            <dt><kbd>Delete</kbd> <kbd>⌫</kbd></dt><dd>Remove the selected atom and its edges</dd>
-                            <dt><kbd>Esc</kbd></dt><dd>Deselect</dd>
+                            <dt><kbd>Enter</kbd></dt><dd>Add the focused atom to the centre of the view, or edit the selected edge</dd>
+                            <dt><kbd>Delete</kbd> <kbd>⌫</kbd></dt><dd>Remove the selected edge, or the selected atom and its edges</dd>
+                            <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move the selected atom one grid square</dd>
+                            <dt><kbd>Alt</kbd> + drag</dt><dd>Move an atom off the grid</dd>
+                            <dt><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd></dt><dd>Undo and redo (Ctrl on Windows and Linux)</dd>
+                            <dt><kbd>Esc</kbd></dt><dd>Deselect, or cancel a drag</dd>
                             <dt><kbd>C</kbd></dt><dd>Copy the LaTeX</dd>
                         </dl>
                     </div>

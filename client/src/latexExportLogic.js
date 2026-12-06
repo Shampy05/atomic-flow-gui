@@ -6,11 +6,7 @@ import {
     LATEX_MAP_DOWNWARD_TRIANGLE_FILLED,
     LATEX_MAP_UPWARD_CURVED_LINE,
     LATEX_MAP_DOWNWARD_CURVED_LINE,
-    LATEX_MAP_CIRCLE,
-    LATEX_MAP_LEFT_BULGE,
-    LATEX_MAP_RIGHT_BULGE,
-    LATEX_MAP_S_CURVE,
-    LATEX_MAP_INVERTED_S_CURVE
+    LATEX_MAP_CIRCLE
 } from "./latexMapping/latexMapping";
 import {
     getLineDetails,
@@ -19,277 +15,461 @@ import {
 } from "./utils/latexUtilities";
 
 /**
+ * @constant MACRO_PORTS
+ * For each atom variant, the ports whose edges the macro draws, in the order
+ * its arguments take them (Virginia Lake manual, section 6). Each edge gives
+ * two label arguments (left, right) and, in the coloured variant, one colour.
+ * Couplings list the two side edges left then right, then the stem: e.g.
+ * \afcu abcdef labels the lower-left edge a|b, the lower-right edge c|d and
+ * the top edge e|f.
+ */
+const MACRO_PORTS = {
+    upwardTriangleWithThreeLines: ['bottomLeft', 'bottomRight', 'top'],
+    upwardTriangleWithTopLine: ['top'],
+    upwardTriangleWithBottomTwoLines: ['bottomLeft', 'bottomRight'],
+    upwardTriangleWithBottomLine: ['bottomMiddle'],
+    downwardTriangleWithThreeLines: ['topLeft', 'topRight', 'bottom'],
+    downwardTriangleWithTopLine: ['topMiddle'],
+    downwardTriangleWithTwoTopLines: ['topLeft', 'topRight'],
+    downwardTriangleWithBottomLine: ['bottom'],
+    upwardTriangleFilledWithThreeLines: ['bottomLeft', 'bottomRight', 'top'],
+    upwardTriangleFilledWithTopLine: ['top'],
+    upwardTriangleFilledWithBottomTwoLines: ['bottomLeft', 'bottomRight'],
+    upwardTriangleFilledWithBottomLine: ['bottomMiddle'],
+    downwardTriangleFilledWithThreeLines: ['topLeft', 'topRight', 'bottom'],
+    downwardTriangleFilledWithTopLine: ['topMiddle'],
+    downwardTriangleFilledWithTwoTopLines: ['topLeft', 'topRight'],
+    downwardTriangleFilledWithBottomLine: ['bottom'],
+    upwardCurvedLineWithBothLines: ['left', 'right'],
+    downwardCurvedLineWithBothLines: ['left', 'right'],
+    circleWithBottomLine: ['bottom'],
+    circleWithTopLine: ['top'],
+    circleWithTopTwoLinesAndBottomLine: ['topLeft', 'topRight', 'bottom'],
+    circleWithBottomTwoLinesAndTopLine: ['bottomLeft', 'bottomRight', 'top'],
+    circleWithTopTwoLines: ['topLeft', 'topRight'],
+    circleWithBottomTwoLines: ['bottomLeft', 'bottomRight'],
+};
+
+/**
+ * @constant MACRO_NAMES
+ * The macro for each atom variant that has edges, without its c, x or X
+ * suffix (Virginia Lake manual, section 6).
+ */
+const MACRO_NAMES = {
+    upwardTriangleWithThreeLines: 'afcu',
+    upwardTriangleWithTopLine: 'afwu',
+    upwardTriangleWithBottomTwoLines: 'afcun',
+    upwardTriangleWithBottomLine: 'afau',
+    downwardTriangleWithTopLine: 'afad',
+    downwardTriangleWithThreeLines: 'afcd',
+    downwardTriangleWithTwoTopLines: 'afcdn',
+    downwardTriangleWithBottomLine: 'afwd',
+    upwardTriangleFilledWithThreeLines: 'afcus',
+    upwardTriangleFilledWithTopLine: 'afwus',
+    upwardTriangleFilledWithBottomTwoLines: 'afcusn',
+    upwardTriangleFilledWithBottomLine: 'afaus',
+    downwardTriangleFilledWithTopLine: 'afads',
+    downwardTriangleFilledWithThreeLines: 'afcds',
+    downwardTriangleFilledWithTwoTopLines: 'afcdsn',
+    downwardTriangleFilledWithBottomLine: 'afwds',
+    upwardCurvedLineWithBothLines: 'afiu',
+    downwardCurvedLineWithBothLines: 'afid',
+    circleWithBottomLine: 'afdd',
+    circleWithTopLine: 'afdu',
+    circleWithTopTwoLinesAndBottomLine: 'afcdd',
+    circleWithBottomTwoLinesAndTopLine: 'afcud',
+    circleWithTopTwoLines: 'afcddn',
+    circleWithBottomTwoLines: 'afcudn',
+};
+
+/** Colour named for an uncoloured edge when its neighbours are coloured. */
+const DEFAULT_COLOR_ARG = '{Black}';
+
+/**
+ * @function lineAtPort
+ * Finds the connected line attached to the component at a given port.
+ *
+ * @param {Array} connectedLines - lines touching the component
+ * @param {Object} SVG - the component
+ * @param {string} port - port (node type) on the component
+ *
+ * @returns {Object|undefined} the line
+ */
+const lineAtPort = (connectedLines, SVG, port) => connectedLines.find(line =>
+    (line.startNode && line.startNode.svgId === SVG.id && line.startNode.type === port) ||
+    (line.endNode && line.endNode.svgId === SVG.id && line.endNode.type === port));
+
+/**
+ * @function carriesLabels
+ * Whether this atom's stub at `port` prints the edge's labels. Both atoms an
+ * edge joins draw a stub of it; only the end toExportModel marks as
+ * `labelledEnd` prints them, so they appear once. A line without the mark
+ * (built by hand) labels every stub.
+ *
+ * @param {Object} line
+ * @param {Object} SVG
+ * @param {string} port
+ *
+ * @returns {boolean}
+ */
+const carriesLabels = (line, SVG, port) => !line.labelledEnd
+    || (SVG && line.labelledEnd.svgId === SVG.id && line.labelledEnd.type === port);
+
+/**
  * @function buildLatexForShape
  * This function returns the LaTeX command for the shape based on the shape type
  * and connected lines. If the shape type is not found, it returns an empty
  * string. The LaTeX command is used to render the shape in LaTeX.
- * 
+ *
+ * Labels and colours are taken from the edges the macro draws, in its
+ * argument order (MACRO_PORTS), not in the order the edges were drawn. When
+ * any of those edges is coloured, every edge gets a colour argument, so the
+ * coloured macro always receives one colour per edge.
+ *
  * @param {string} shapeType - shape type
  * @param {Array} connectedLines - array of connected line objects
- * 
+ * @param {Object} SVG - the component the macro is for
+ *
  * @returns {string} The LaTeX command for the shape.
  */
-const buildLatexForShape = (shapeType, connectedLines) => {
+const buildLatexForShape = (shapeType, connectedLines, SVG) => {
+    const ports = MACRO_PORTS[shapeType] || [];
 
     /**
      * @array lineDetails
-     * This array contains the details of the connected lines. The details
-     * include the label, color, and line type of the connected lines.
+     * The details (labels, colour, line type) of each edge the macro draws,
+     * in argument order. A port with no plain edge contributes empty labels.
      */
-    const lineDetails = connectedLines.map(getLineDetails).filter(detail => {
-        return detail.curvature === 'straight' || detail.curvature === 'curved';
+    const lineDetails = ports.map(port => {
+        const line = lineAtPort(connectedLines, SVG, port);
+        if (!line) return { label: '{}{}', color: '', lineType: 'single' };
+        const details = getLineDetails(line);
+        return carriesLabels(line, SVG, port) ? details : { ...details, label: '{}{}' };
     });
 
     const labels = lineDetails.map(detail => detail.label).join('');
-    const colors = lineDetails.map(detail => detail.color).join('');
+    const colors = lineDetails.some(detail => detail.color)
+        ? lineDetails.map(detail => detail.color || DEFAULT_COLOR_ARG).join('')
+        : '';
 
     /**
-     * baseCommand contains the base LaTeX command for the shape. The base
-     * command is used to render the shape in LaTeX.
-     * 
-     * @note The base command is determined by the shape type and the connected lines.
+     * baseCommand is the macro and its arguments. An atom with edges takes
+     * its macro from MACRO_NAMES, plus:
+     * - x (widened legs) or X (widened, long legs) and the {m}{n} ratio after
+     *   the labels, when toExportModel widened it (SVG.widen)
+     * - c and one colour per edge after everything else, when coloured
+     * e.g. \afcuxc abcdef21{Red}{Black}{Black}. A naked atom (no edges) takes
+     * its macro from the LATEX_MAP tables.
      */
-    let baseCommand = '';
-
-    /**
-     * The switch statement below determines the base command based on the shape type.
-     * If the shape type is found, the base command is set to the LaTeX command for the
-     * shape type. If the shape type is not found, the base command is set to an empty
-     * string.
-     */
-    switch (shapeType) {
-        case 'upwardTriangleWithThreeLines':
-            baseCommand = colors ? `\\afcuc ${labels}${colors}` : `afcu ${labels || "{}{}{}{}{}{}"}`;
-            break;
-        case 'upwardTriangleWithTopLine':
-            baseCommand = colors ? `\\afwuc ${labels}${colors}` : `afwu ${labels || "{}{}"}`;
-            break;
-        case 'upwardTriangleWithBottomTwoLines':
-            baseCommand = colors ? `\\afcunc ${labels}${colors}` : `afcun ${labels || "{}{}"}`;
-            break;
-        case 'upwardTriangleWithBottomLine':
-            baseCommand = colors ? `\\afauc ${labels}${colors}` : `afau ${labels || "{}{}"}`;
-            break;
-        case 'downwardTriangleWithTopLine':
-            baseCommand = colors ? `\\afadc ${labels}${colors}` : `afad ${labels || "{}{}"}`;
-            break;
-        case 'downwardTriangleWithThreeLines':
-            baseCommand = colors ? `\\afcdc ${labels}${colors}` : `afcd ${labels || "{}{}{}{}{}{}"}`;
-            break;
-        case 'downwardTriangleWithTwoTopLines':
-            baseCommand = colors ? `\\afcdnc ${labels}${colors}` : `afcdn ${labels || "{}{}"}`;
-            break;
-        case 'downwardTriangleWithBottomLine':
-            baseCommand = colors ? `\\afwdc ${labels}${colors}` : `afwd ${labels || "{}{}"}`;
-            break;
-        case 'upwardTriangleFilledWithThreeLines':
-            baseCommand = colors ? `\\afcusc ${labels}${colors}` : `afcus ${labels || "{}{}{}{}{}{}"}`;
-            break;
-        case 'upwardTriangleFilledWithTopLine':
-            baseCommand = colors ? `\\afwusc ${labels}${colors}` : `afwus ${labels || "{}{}"}`;
-            break;
-        case 'upwardTriangleFilledWithBottomTwoLines':
-            baseCommand = colors ? `\\afcunsc ${labels}${colors}` : `afcuns ${labels || "{}{}"}`;
-            break;
-        case 'upwardTriangleFilledWithBottomLine':
-            baseCommand = colors ? `\\afausc ${labels}${colors}` : `afaus ${labels || "{}{}"}`;
-            break;
-        case 'downwardTriangleFilledWithTopLine':
-            baseCommand = colors ? `\\afadsc ${labels}${colors}` : `afads ${labels || "{}{}"}`;
-            break;
-        case 'downwardTriangleFilledWithThreeLines':
-            baseCommand = colors ? `\\afcdsc ${labels}${colors}` : `afcds ${labels || "{}{}{}{}{}{}"}`;
-            break;
-        case 'downwardTriangleFilledWithTwoTopLines':
-            baseCommand = colors ? `\\afcdnsc ${labels}${colors}` : `afcdns ${labels || "{}{}"}`;
-            break;
-        case 'downwardTriangleFilledWithBottomLine':
-            baseCommand = colors ? `\\afwdsc ${labels}${colors}` : `afwds ${labels || "{}{}"}`;
-            break;
-        case 'upwardCurvedLineWithBothLines':
-            baseCommand = colors ? `\\afiuc ${labels}${colors}` : `afiu ${labels || "{}{}"}`;
-            break;
-        case 'downwardCurvedLineWithBothLines':
-            baseCommand = colors ? `\\afidc ${labels}${colors}` : `afid ${labels || "{}{}"}`;
-            break;
-        case 'circleWithBottomLine':
-            baseCommand = colors ? `\\afddc ${labels}${colors}` : `afdd ${labels || "{}{}"}`;
-            break;
-        case 'circleWithTopLine':
-            baseCommand = colors ? `\\afduc ${labels}${colors}` : `afdu ${labels || "{}{}"}`;
-            break;
-        case 'circleWithTopTwoLinesAndBottomLine':
-            baseCommand = colors ? `\\afcddc ${labels}${colors}` : `afdcn ${labels || "{}{}"}`;
-            break;
-        case 'circleWithBottomTwoLinesAndTopLine':
-            baseCommand = colors ? `\\afcudc ${labels}${colors}` : `afcud ${labels || "{}{}"}`;
-            break;
-        case 'circleWithTopTwoLines':
-            baseCommand = colors ? `\\afcddnc ${labels}${colors}` : `afcddn ${labels || "{}{}"}`;
-            break;
-        case 'circleWithBottomTwoLines':
-            baseCommand = colors ? `\\afcudnc ${labels}${colors}` : `afcudn ${labels || "{}{}"}`;
-            break;
-        case 'left-bulge':
-            baseCommand = colors ? `\\afcl ${labels}${colors}` : `afcl ${labels || "48"}`;
-            break;
-        case 'right-bulge':
-            baseCommand = colors ? `\\afcr ${labels}${colors}` : `afcr ${labels || "48{}{}"}`;
-            break;
-        case 's-curve':
-            baseCommand = colors ? `\\afjl ${labels}${colors}` : `afjl ${labels || "44{}{}"}`;
-            break;
-        case 'inverted-s-curve':
-            baseCommand = colors ? `\\afjr ${labels}${colors}` : `afjr ${labels || "44{}{}"}`;
-            break;
-        default:
-            baseCommand =
-                LATEX_MAP_UPWARD_TRIANGLE[shapeType]
-                || LATEX_MAP_DOWNWARD_TRIANGLE[shapeType]
-                || LATEX_MAP_UPWARD_TRIANGLE_FILLED[shapeType]
-                || LATEX_MAP_DOWNWARD_TRIANGLE_FILLED[shapeType]
-                || LATEX_MAP_UPWARD_CURVED_LINE[shapeType]
-                || LATEX_MAP_DOWNWARD_CURVED_LINE[shapeType]
-                || LATEX_MAP_CIRCLE[shapeType]
-                || LATEX_MAP_LEFT_BULGE[shapeType]
-                || LATEX_MAP_RIGHT_BULGE[shapeType]
-                || LATEX_MAP_S_CURVE[shapeType]
-                || LATEX_MAP_INVERTED_S_CURVE[shapeType]
-                ||'';
+    let baseCommand;
+    const name = MACRO_NAMES[shapeType];
+    if (name) {
+        const widen = SVG && SVG.widen;
+        const size = widen ? (widen.long ? 'X' : 'x') : '';
+        const ratio = widen ? sizeArg(widen.m) + sizeArg(widen.n) : '';
+        baseCommand = `${name}${size}${colors ? 'c' : ''} ${labels}${ratio}${colors}`;
+    } else {
+        baseCommand =
+            LATEX_MAP_UPWARD_TRIANGLE[shapeType]
+            || LATEX_MAP_DOWNWARD_TRIANGLE[shapeType]
+            || LATEX_MAP_UPWARD_TRIANGLE_FILLED[shapeType]
+            || LATEX_MAP_DOWNWARD_TRIANGLE_FILLED[shapeType]
+            || LATEX_MAP_UPWARD_CURVED_LINE[shapeType]
+            || LATEX_MAP_DOWNWARD_CURVED_LINE[shapeType]
+            || LATEX_MAP_CIRCLE[shapeType]
+            || '';
     }
 
-    // Adjust for lineType (assuming all connected lines should have the same lineType, otherwise more logic is needed)
-    const lineType = lineDetails[0]?.lineType || 'single';
+    // The double (capitalised) macro draws every edge double, so use it only
+    // when every edge the macro draws is double.
+    const lineType = lineDetails.length > 0 && lineDetails.every(detail => detail.lineType === 'double')
+        ? 'double'
+        : 'single';
 
     return adjustLatexCommandForLineType(baseCommand, lineType);
 }
 
 /**
- * This function returns the node type of the SVG that the line connects to, or
- * null if the line does not connect to the SVG.
- * 
- * @param {Object} line - line object
- * @param {Object} SVG - SVG object
- * 
- * @returns {string} The node type of the SVG that the line connects to, or null
+ * @function sizeArg
+ * Formats a size argument: a single digit as is, anything else in braces
+ * (\\afjr 28, \\afv {12}).
+ *
+ * @param {number} n
+ *
+ * @returns {string}
  */
-function getConnectedNodeOfSVG(line, SVG) {
-    // This function should return the node (like 'topLeft', 'bottomRight')
-    // of the SVG that the line connects to, or null if the line does not connect to the SVG.
-    const nodes = []
+const sizeArg = (n) => {
+    const value = Math.round(n * 100) / 100 + 0;
+    return Number.isInteger(value) && value >= 0 && value <= 9 ? `${value}` : `{${value}}`;
+};
 
-    if (line.startNode.svgId === SVG.id) {
-        nodes.push(line.startNode);
-    }
+/** Distances below this (in \\af units) count as zero. */
+const EPSILON = 0.01;
 
-    if (line.endNode && line.endNode.svgId === SVG.id) {
-        nodes.push(line.endNode);
-    }
-
-    return nodes.length === 1 ? nodes[0] : null;
+/**
+ * @function edgeKind
+ * Which macro draws an edge between the stub ends in `line.ends`, if any.
+ * The atoms draw each edge's stubs; this macro bridges what's left.
+ *
+ * - 'curl-left' / 'curl-right': the edge bulges past both ends
+ * - 'segment': the stub ends are one above the other, joined by \\afv
+ * - 'jump': the stub ends are offset sideways (an S-curve always is a jump)
+ * - null: the stubs already meet, or the line has no stub ends
+ *
+ * @param {Object} line - an edge from toExportModel
+ *
+ * @returns {'curl-left'|'curl-right'|'segment'|'jump'|null}
+ */
+export const edgeKind = (line) => {
+    if (!Array.isArray(line.ends)) return null;
+    const [a, b] = line.ends;
+    const dx = Math.abs(a.x - b.x);
+    const dy = Math.abs(a.y - b.y);
+    if (line.curvature === 'left-bulge') return 'curl-left';
+    if (line.curvature === 'right-bulge') return 'curl-right';
+    if (line.curvature === 's-curve' || line.curvature === 'inverted-s-curve' || dx > EPSILON) return 'jump';
+    return dy > EPSILON ? 'segment' : null;
 }
+
+/**
+ * @function buildEdgeMacro
+ * The macro that bridges an edge's stub ends (virginialake.sty, "vertical
+ * junctions" and "curved junctions"):
+ *
+ * - a segment is \\afv {length}, the vertical distance between the ends.
+ * - a curl is \\afcl or \\afcr {width}{height}: the height is the vertical
+ *   distance between the ends and the curl bows width/2 to the side. Both
+ *   are whole numbers, since the package multiplies by them.
+ * - a jump is {width}{height}, the ends' horizontal and vertical distance:
+ *   \\afjl falls to the right, \\afjr rises to the right.
+ *
+ * None of them take labels (the atoms' stubs carry those). A coloured edge
+ * takes the c variant and its colour; a double edge takes the capitalised
+ * macro (\\afV, \\afJl, \\afCr).
+ *
+ * @param {Object} line - an edge from toExportModel
+ *
+ * @returns {string} the macro and its arguments, e.g. `afjrc 48{Red}`, or ''
+ * when the edge needs none
+ */
+export const buildEdgeMacro = (line) => {
+    const kind = edgeKind(line);
+    if (!kind) return '';
+    const [a, b] = line.ends;
+    const height = Math.abs(a.y - b.y);
+    const { color, lineType } = getLineDetails(line);
+
+    let command;
+    let args;
+    if (kind === 'curl-left' || kind === 'curl-right') {
+        command = kind === 'curl-left' ? 'afcl' : 'afcr';
+        args = sizeArg(Math.max(1, Math.round(2 * (line.bulge || 0)))) + sizeArg(Math.round(height));
+    } else if (kind === 'segment') {
+        command = 'afv';
+        args = sizeArg(height);
+    } else {
+        const jump = jumpOf(line);
+        command = jump.side === 'l' ? 'afjl' : 'afjr';
+        args = sizeArg(jump.width) + sizeArg(jump.height);
+    }
+    if (color) command += 'c';
+
+    return adjustLatexCommandForLineType(`${command} ${args}${color}`, lineType);
+}
+
+/**
+ * @function jumpOf
+ * A jump's side ('l' for \\afjl, falling to the right; 'r' for \\afjr, rising
+ * to the right) and its width and height between the stub ends.
+ *
+ * @param {Object} line - an edge from toExportModel
+ *
+ * @returns {{side: 'l'|'r', width: number, height: number}}
+ */
+const jumpOf = (line) => {
+    const [a, b] = line.ends;
+    const [upper, lower] = a.y >= b.y ? [a, b] : [b, a];
+    return { side: upper.x <= lower.x ? 'l' : 'r', width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
+};
+
+/**
+ * @function buildCrossingMacro
+ * One macro for two jumps that cross: same centre and size, one falling and
+ * one rising (virginialake.sty, "curved junctions"). Two edges drawn straight
+ * on the sheet take \\afcx, the crossing with diagonal strands; otherwise
+ * \\afex, which is exactly \\afjl and \\afjr overlaid. Colours go falling
+ * strand first. \\afcx multiplies by its sizes, so it needs whole numbers.
+ *
+ * @param {Object} falling - the \\afjl edge
+ * @param {Object} rising - the \\afjr edge
+ *
+ * @returns {string|null} e.g. `afcx 48`, or null when no single macro fits
+ * (mixed single and double edges, or double bent edges: there is no \\afEx)
+ */
+const buildCrossingMacro = (falling, rising) => {
+    const details = [getLineDetails(falling), getLineDetails(rising)];
+    const { width, height } = jumpOf(falling);
+    const straight = falling.curvature === 'straight' && rising.curvature === 'straight'
+        && Number.isInteger(width) && Number.isInteger(height);
+    const double = details.every(detail => detail.lineType === 'double');
+    if (details[0].lineType !== details[1].lineType || (double && !straight)) return null;
+
+    const colors = details.some(detail => detail.color)
+        ? details.map(detail => detail.color || DEFAULT_COLOR_ARG).join('')
+        : '';
+    const command = (straight ? 'afcx' : 'afex') + (colors ? 'c' : '');
+    return adjustLatexCommandForLineType(`${command} ${sizeArg(width)}${sizeArg(height)}${colors}`, double ? 'double' : 'single');
+};
+
+/**
+ * @function crossings
+ * Pairs up jumps that cross (see buildCrossingMacro), in line order.
+ *
+ * @param {Array} lines
+ *
+ * @returns {Map} line id → { macro } for the first line of each pair, and
+ * → { merged: true } for the second
+ */
+const crossings = (lines) => {
+    const pairs = new Map();
+    const open = new Map();
+    lines.filter(line => edgeKind(line) === 'jump').forEach(line => {
+        const jump = jumpOf(line);
+        if (jump.width <= EPSILON) return;
+        const key = `${line.gridCoordinates.x},${line.gridCoordinates.y},${jump.width},${jump.height}`;
+        const waiting = open.get(key);
+        if (waiting && jumpOf(waiting).side !== jump.side) {
+            const [falling, rising] = jump.side === 'r' ? [waiting, line] : [line, waiting];
+            const macro = buildCrossingMacro(falling, rising);
+            if (macro) {
+                pairs.set(waiting.id, { macro });
+                pairs.set(line.id, { merged: true });
+                open.delete(key);
+                return;
+            }
+        }
+        if (!waiting) open.set(key, line);
+    });
+    return pairs;
+};
+
+/**
+ * @function positioned
+ * Places a macro at a coordinate, writing exactly one backslash before it
+ * (commands arrive both with and without one).
+ *
+ * @param {{x:number, y:number}} coordinates
+ * @param {string} command
+ *
+ * @returns {string} e.g. `(1,-2)*{\afwu {}{}}`
+ */
+const positioned = (coordinates, command) =>
+    `(${coordinates.x},${coordinates.y})*{\\${command.replace(/^\\+/, '')}}`;
 
 /**
  * This function returns the shape type of the SVG based on the connected lines.
  * If the SVG is not connected to any line, it returns the default shape type.
- * 
+ *
  * @param {Object} SVG - SVG object
- * 
+ * @param {Array} connectedLines - lines touching the SVG
+ *
  * @returns {string} The shape type of the SVG.
  */
-const parseSVG = (SVG, lines) => {
-    const connectedLines = lines.filter(line => doesLineConnectToSVG(line, SVG));
-    // SVG type is either the shapeType of SVG or curvature of connected line
-    const svgType = SVG.curvature || SVG.shapeType;
-
-    if (SVG_VARIATION_LOGIC[svgType]) {
-        return SVG_VARIATION_LOGIC[svgType](SVG, connectedLines);
-    }
-
-    return ""; // Or a default type if none matched
-}
-
-/**
- * This function returns the LaTeX command for all SVGs based on the SVGs and
- * connected lines. If the SVGs are not connected to any line, it returns an
- * empty string. The LaTeX command is used to render the SVGs in LaTeX.
- * 
- * @param {Array} SVGs - array of SVG objects
- * 
- * @returns {string} The LaTeX command for all SVGs.
- */
-function extractLatexFromAllSVGs(SVGs, lines) {
-    const totalLatexComponents = SVGs.concat(
-        lines.filter(
-            line => line.curvature === 'left-bulge'
-                || line.curvature === 'right-bulge'
-                || line.curvature === 's-curve'
-                || line.curvature === 'inverted-s-curve'
-        )
-    );
-    return totalLatexComponents.map(SVG => buildLatexEntry(SVG, lines))
-        .join(';\n'); // This will join all LaTeX commands together with a semi-colon separator.
+const parseSVG = (SVG, connectedLines) => {
+    const logic = SVG_VARIATION_LOGIC[SVG.shapeType];
+    return logic ? logic(SVG, connectedLines) : "";
 }
 
 /**
  * @function buildLatexEntry
- * Builds the positioned LaTeX entry for one component (an atom, or an edge
- * whose curvature exports as its own macro).
+ * Builds the positioned LaTeX entry for one atom. Every edge attached to it
+ * counts, whatever its shape: the atom draws a stub at each of those ports,
+ * and the edge's own macro (buildEdgeMacro) bridges the stub ends.
  *
- * @param {Object} SVG - the component
+ * @param {Object} SVG - the atom
  * @param {Array} lines - all lines on the canvas
  *
- * @returns {string} the entry, e.g. `(1,-2)*{\afwu {}{}}`
+ * @returns {string} the entry, e.g. `(4,-8)*{\afwu {}{}}`
  */
 function buildLatexEntry(SVG, lines) {
-    const connectedLines = lines.filter(line => doesLineConnectToSVG(line, SVG) && line.curvature === 'straight' || line.curvature === 'curved');
-    let svgLatexType = parseSVG(SVG, connectedLines);
-
-    const latexForShape = buildLatexForShape(svgLatexType, connectedLines);
-
-    // Commands reach this point both with a leading backslash (the mapping
-    // table and the coloured variants) and without one (the plain variants).
-    // Strip any so exactly one is written.
-    const command = latexForShape.replace(/^\\+/, '');
-
-    // gridCoordinates is an object with x and y properties
-    const coordinates = SVG.gridCoordinates.x + ',' + SVG.gridCoordinates.y;
-    return `(${coordinates})*{\\${command}}`;
+    const connectedLines = lines.filter(line => doesLineConnectToSVG(line, SVG));
+    const svgLatexType = parseSVG(SVG, connectedLines);
+    return positioned(SVG.gridCoordinates, buildLatexForShape(svgLatexType, connectedLines, SVG));
 }
+
+/**
+ * @function frameMacro
+ * A frame's macro: \\affr {width}{height}, a rectangle centred on its
+ * position, or \\affrb, the same with a shaded background.
+ *
+ * @param {Object} frame - from toExportModel
+ *
+ * @returns {string}
+ */
+const frameMacro = (frame) => `${frame.background ? 'affrb' : 'affr'} ${sizeArg(frame.width)}${sizeArg(frame.height)}`;
+
+/**
+ * @function labelMacro
+ * A free label's macro: \\afll{text} puts the text left of its position,
+ * \\aflr{text} right of it. The text goes in as typed (math mode).
+ *
+ * @param {Object} label - from toExportModel
+ *
+ * @returns {string}
+ */
+const labelMacro = (label) => `${label.side === 'right' ? 'aflr' : 'afll'}{${label.text}}`;
 
 /**
  * @function latexEntries
  * Returns each exported component with its own LaTeX entry, in export order,
- * so the interface can show exactly which macro every atom produces. The
- * entries are the same strings exportToLatex joins.
+ * so the interface can show exactly which macro every item produces: frames
+ * first (a shaded frame is a background, so it must be drawn under what it
+ * holds), then atoms, then the edges that need a macro of their own, then
+ * labels. The entries are the same strings exportToLatex joins. Labels with
+ * no text export nothing.
  *
  * @param {Array} SVGs - array of SVG objects
  * @param {Array} lines - array of line objects
+ * @param {Object} [marks] - { frames, labels } from toExportModel
  *
- * @returns {Array} [{ id, kind: 'atom' | 'edge', shapeType, latex }]
+ * @returns {Array} [{ id, kind: 'frame' | 'atom' | 'edge' | 'label', shapeType, latex }],
+ * where an edge's shapeType is `edge-` plus its edgeKind
  */
-export const latexEntries = (SVGs, lines) => {
-    const edgeCurves = ['left-bulge', 'right-bulge', 's-curve', 'inverted-s-curve'];
+export const latexEntries = (SVGs, lines, marks = {}) => {
+    const frames = (marks.frames || []).map(frame => ({
+        id: frame.id, kind: 'frame', shapeType: frame.background ? 'frame-shaded' : 'frame',
+        latex: positioned(frame.gridCoordinates, frameMacro(frame)),
+    }));
     const atoms = SVGs.map(SVG => ({ id: SVG.id, kind: 'atom', shapeType: SVG.shapeType, latex: buildLatexEntry(SVG, lines) }));
+    const crossed = crossings(lines);
     const edges = lines
-        .filter(line => edgeCurves.includes(line.curvature))
-        .map(line => ({ id: line.id, kind: 'edge', shapeType: line.curvature, latex: buildLatexEntry(line, lines) }));
-    return atoms.concat(edges);
+        .filter(line => edgeKind(line) && !(crossed.get(line.id) || {}).merged)
+        .map(line => {
+            const crossing = crossed.get(line.id);
+            return crossing
+                ? { id: line.id, kind: 'edge', shapeType: 'edge-crossing', latex: positioned(line.gridCoordinates, crossing.macro) }
+                : { id: line.id, kind: 'edge', shapeType: `edge-${edgeKind(line)}`, latex: positioned(line.gridCoordinates, buildEdgeMacro(line)) };
+        });
+    const labels = (marks.labels || [])
+        .filter(label => label.text.trim())
+        .map(label => ({
+            id: label.id, kind: 'label', shapeType: `label-${label.side}`,
+            latex: positioned(label.gridCoordinates, labelMacro(label)),
+        }));
+    return [...frames, ...atoms, ...edges, ...labels];
 }
 
 /**
  * exportToLatex is the main function that is called to export the diagram to
- * LaTeX. It returns the LaTeX command for all SVGs based on the SVGs and
- * connected lines. If the SVGs are not connected to any line, it returns an
- * empty string. The LaTeX command is used to render the SVGs in LaTeX.
- * 
+ * LaTeX: every item's entry (see latexEntries), joined inside \\af{...}.
+ *
  * @param {Array} SVGs - array of SVG objects
- * 
- * @returns {string} The LaTeX command for all SVGs.
+ * @param {Array} lines - array of line objects
+ * @param {Object} [marks] - { frames, labels } from toExportModel
+ *
+ * @returns {string} The LaTeX for the whole sheet.
  */
-export const exportToLatex = (SVGs, lines) => {
-    const allLatex = extractLatexFromAllSVGs(SVGs, lines);
-
-    // Enclose the concatenated LaTeX strings in the \af{...} command
-    return `\\af{\n${allLatex}}`;
+export const exportToLatex = (SVGs, lines, marks) => {
+    const entries = latexEntries(SVGs, lines, marks).map(entry => entry.latex);
+    return `\\af{\n${entries.join(';\n')}}`;
 }

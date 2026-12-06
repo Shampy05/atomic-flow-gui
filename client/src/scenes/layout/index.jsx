@@ -1,147 +1,111 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Outlet } from "react-router-dom"
+import { v4 as uuidv4 } from "uuid";
 import Navbar from "components/Navbar";
 import Sidebar from "components/Sidebar";
 import SheetPanel from "components/SheetPanel";
-import Canvas from "../canvas";
-import { v4 as uuidv4 } from "uuid";
+import LinePropertiesDialog from "components/Lines/LinePropertiesDialog";
+import { LabelDialog, FrameDialog } from "components/MarkDialogs";
+import Canvas, { MIN_ZOOM, MAX_ZOOM } from "../canvas";
 import { exportToLatex, latexEntries } from "../../latexExportLogic";
-import { ATOM_SIZE, moveLineEnds } from "../../utils/UseCanvasDragAndDrop";
+import { graphReducer } from "../../graph/reducer";
+import { withHistory, initHistory } from "../../graph/history";
+import { loadGraph, saveGraph } from "../../graph/persistence";
+import { toExportModel } from "../../graph/toExportModel";
+import { freeGridPoint, snapMark, GRID } from "../../graph/geometry";
 
-import {
-    UpwardTriangle,
-    DownwardTriangle,
-    UpwardCurvedLine,
-    DownwardCurvedLine,
-    DownwardTriangleFilled,
-    UpwardTriangleFilled,
-    CircleFilled
-} from "../../components/Shapes";
+const historyReducer = withHistory(graphReducer);
 
-/**
- * SVGComponents is an object containing the SVG components.
- */
-const SVGComponents = {
-    upwardTriangle: UpwardTriangle,
-    downwardTriangle: DownwardTriangle,
-    upwardCurvedLine: UpwardCurvedLine,
-    downwardCurvedLine: DownwardCurvedLine,
-    downwardTriangleFilled: DownwardTriangleFilled,
-    upwardTriangleFilled: UpwardTriangleFilled,
-    circleFilled: CircleFilled
-}
+/** The graph collection holding each kind of selectable item. */
+const COLLECTION = { atom: "atoms", edge: "edges", frame: "frames", label: "labels" };
 
-/**
- * SVGNodes is an object containing the nodes of the SVGs and their relative positions.
- */
-const SVGNodes = {
-    upwardTriangle: [{x: 0.5, y: 0.1}, {x: 0.9, y: 0.8}, {x: 0.1, y: 0.8}, {x: 0.5, y: 0.1}],
-    downwardTriangle: [{x: 0.5, y: 0.9}, {x: 0.9, y: 0.2}, {x: 0.1, y: 0.2}, {x: 0.5, y: 0.9}],
-    upwardCurvedLine: [{x: 0.2, y: 0.6}, {x: 0.8, y: 0.6}],
-    downwardCurvedLine: [{x: 0.2, y: 0.4}, {x: 0.8, y: 0.4}],
-    downwardTriangleFilled: [{x: 0.5, y: 0.9}, {x: 0.9, y: 0.2}, {x: 0.1, y: 0.2}, {x: 0.5, y: 0.9}],
-    upwardTriangleFilled: [{x: 0.5, y: 0.1}, {x: 0.9, y: 0.8}, {x: 0.1, y: 0.8}, {x: 0.5, y: 0.1}],
-    circleFilled: [{x: 0.5, y: 0.1}, {x: 0.5, y: 0.9}, {x: 0.5, y: 0.1}, {x: 0.5, y: 0.9}, {x: 0.5, y: 0.1}, {x: 0.5, y: 0.9}]
-}
+/** The action that removes each kind of item. */
+const REMOVE = { atom: "removeAtom", edge: "removeEdge", frame: "removeFrame", label: "removeLabel" };
 
-/** Grid spacing used for exported coordinates. */
-const EXPORT_STEP = 100;
+/** Delay before an edit is written to the browser's storage. */
+const AUTOSAVE_DELAY = 300;
+
+/** Whether a key event comes from a text field, where shortcuts don't apply. */
+const isTyping = (e) => {
+    const tag = e.target && e.target.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable);
+};
 
 /**
  * The editor: top bar, atom palette, figure sheet, and the panel holding the
  * keyed index of placed atoms and the live LaTeX.
  *
+ * All sheet state is one graph (see graph/model.js) behind an undo history.
+ * The sheet is saved in the browser as it changes and restored on reload.
+ *
  * @returns {JSX.Element} Layout
  */
 const Layout = () => {
-    const [, setMovingSVG] = useState(null);
-    const [SVGs, setSVGs] = useState([]);
-    const [lines, setLines] = useState([]);
-    const [, setDraggedId] = useState(null);
-    const [isDrawing, setIsDrawing] = useState(false);
-    const [zoomLevel, setZoomLevel] = useState(1);
-    const [selectedSVG, setSelectedSVG] = useState(null);
-    const [sheetSize, setSheetSize] = useState({ width: 0, height: 0 });
+    const [history, dispatch] = useReducer(historyReducer, undefined, () => initHistory(loadGraph()));
+    const graph = history.present;
+
+    const [rawSelection, setSelection] = useState(null);
+    const [view, setView] = useState({ zoom: 1, pan: { x: 0, y: 0 } });
+    const [editingEdge, setEditingEdge] = useState(null);
+    // { id } for an existing label, or { isNew: true, x, y } for one being placed.
+    const [editingLabel, setEditingLabel] = useState(null);
+    const [editingFrame, setEditingFrame] = useState(null);
+    const [tool, setTool] = useState(null);
     const [copiedLatex, setCopiedLatex] = useState(null);
     const [copyError, setCopyError] = useState(false);
     const copiedTimer = useRef(null);
     const [justCopied, setJustCopied] = useState(false);
 
-    const step = 100 * zoomLevel;
+    // A selection can outlive its item (undo, delete); drop it then.
+    const selection = rawSelection && graph[COLLECTION[rawSelection.kind]][rawSelection.id]
+        ? rawSelection
+        : null;
+    const selectedAtom = selection && selection.kind === "atom" ? selection.id : null;
 
-    const latex = useMemo(() => exportToLatex(SVGs, lines), [SVGs, lines]);
-    const entries = useMemo(() => latexEntries(SVGs, lines), [SVGs, lines]);
-    const edgeCount = lines.filter(line => line.endNode).length;
+    const exportModel = useMemo(() => toExportModel(graph), [graph]);
+    const latex = useMemo(() => exportToLatex(exportModel.SVGs, exportModel.lines, exportModel), [exportModel]);
+    const entries = useMemo(() => latexEntries(exportModel.SVGs, exportModel.lines, exportModel), [exportModel]);
+    const atomCount = graph.order.atoms.length;
+    const edgeCount = graph.order.edges.length;
 
     let copyState = "idle";
     if (copyError) copyState = "error";
     else if (copiedLatex !== null && copiedLatex !== latex) copyState = "stale";
     else if (justCopied) copyState = "copied";
 
-    const handleZoomIn = () => setZoomLevel(prevZoom => prevZoom * 1.1);
-    const handleZoomOut = () => setZoomLevel(prevZoom => prevZoom * 0.9);
+    /** Autosave once a change settles (never mid-drag). */
+    useEffect(() => {
+        if (history.pending) return undefined;
+        const timer = setTimeout(() => saveGraph(graph), AUTOSAVE_DELAY);
+        return () => clearTimeout(timer);
+    }, [graph, history.pending]);
+
+    const zoomBy = (factor) => setView(v => ({ ...v, zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, v.zoom * factor)) }));
 
     /**
-     * Align to grid: move every atom so its centre sits on the nearest grid
-     * point, carrying the ends of its edges with it.
-     */
-    const handleSnapToGrid = () => {
-        if (!sheetSize.width) return;
-        const cx = sheetSize.width / 2;
-        const cy = sheetSize.height / 2;
-        let nextLines = lines;
-        const nextSVGs = SVGs.map(svg => {
-            const midX = svg.position.x + svg.width / 2;
-            const midY = svg.position.y + svg.height / 2;
-            const snappedX = cx + Math.round((midX - cx) / EXPORT_STEP) * EXPORT_STEP;
-            const snappedY = cy + Math.round((midY - cy) / EXPORT_STEP) * EXPORT_STEP;
-            const position = { x: snappedX - svg.width / 2, y: snappedY - svg.height / 2 };
-            nextLines = moveLineEnds(nextLines, svg.id, position);
-            return { ...svg, position };
-        });
-        setSVGs(nextSVGs);
-        setLines(nextLines);
-    };
-
-    /**
-     * Add an atom to the sheet.
+     * Add an atom on the free grid point nearest to `point`, and select it. A
+ * label instead opens its dialog, and is added (on the nearest quarter
+ * square) once its text is saved.
      *
-     * @param {string} i - The shape type.
-     * @param {object} position - Its top-left position on the sheet.
+     * @param {string} atomType
+     * @param {{x:number, y:number}} point - world point
      */
-    const addSVG = (i, position) => {
-        const newSVG = {
-            id: uuidv4(),
-            position: position,
-            component: SVGComponents[i],
-            shapeType: i,
-            lines: [],
-            nodes: SVGNodes[i].map(node => ({ ...node, id: uuidv4(), svgPosition: position })),
-            gridCoordinates: { x: null, y: null },
-            width: ATOM_SIZE,
-            height: ATOM_SIZE,
-        };
+    const addAtomAt = useCallback((atomType, point) => {
+        if (atomType === "label") {
+            setEditingLabel({ isNew: true, ...snapMark(point) });
+            return;
+        }
+        const id = uuidv4();
+        const position = freeGridPoint(graph, point);
+        dispatch({ type: "addAtom", id, atomType, x: position.x, y: position.y });
+        setSelection({ kind: "atom", id });
+    }, [graph]);
 
-        setSVGs((SVGs) => [...SVGs, newSVG]);
-        return newSVG.id;
-    };
-
-    /**
-     * Place an atom without dragging: at the centre of the sheet, stepped
-     * along a diagonal so repeated placements don't stack exactly.
-     */
-    const placeAtCentre = (shapeType) => {
-        if (!sheetSize.width) return;
-        const offset = (SVGs.length % 6) * 24;
-        const id = addSVG(shapeType, {
-            x: sheetSize.width / 2 - ATOM_SIZE / 2 + offset,
-            y: sheetSize.height / 2 - ATOM_SIZE / 2 + offset,
-        });
-        setSelectedSVG(id);
-    };
+    /** Place an atom without dragging: at the centre of the view. */
+    const placeAtCentre = (atomType) => addAtomAt(atomType, view.pan);
 
     const handleCopy = useCallback(async () => {
-        if (SVGs.length === 0 && lines.length === 0) return;
+        if (entries.length === 0) return;
         try {
             await navigator.clipboard.writeText(latex);
             setCopiedLatex(latex);
@@ -152,81 +116,160 @@ const Layout = () => {
         } catch (err) {
             setCopyError(true);
         }
-    }, [latex, SVGs.length, lines.length]);
+    }, [latex, entries]);
 
     const handleClear = () => {
-        setSVGs([]);
-        setLines([]);
-        setSelectedSVG(null);
+        dispatch({ type: "clear" });
+        setSelection(null);
         setCopiedLatex(null);
         setCopyError(false);
     };
+
+    const handleSaveEdge = (color, leftText, rightText, style) => {
+        if (!editingEdge) return;
+        dispatch({ type: "setEdgeProps", id: editingEdge.id, props: { color, leftText, rightText, style } });
+    };
+
+    const handleSaveLabel = (text, side) => {
+        if (!editingLabel) return;
+        if (editingLabel.isNew) {
+            const id = uuidv4();
+            dispatch({ type: "addLabel", id, x: editingLabel.x, y: editingLabel.y, text, side });
+            setSelection({ kind: "label", id });
+        } else {
+            dispatch({ type: "setLabel", id: editingLabel.id, text, side });
+        }
+    };
+
+    const handleSaveFrame = (background) => {
+        if (editingFrame) dispatch({ type: "setFrame", id: editingFrame.id, background });
+    };
+
+    const editMark = (kind, id) => (kind === "label" ? setEditingLabel({ id }) : setEditingFrame({ id }));
 
     useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
     // A new edit clears an earlier clipboard failure.
     useEffect(() => { setCopyError(false); }, [latex]);
 
-    /** Esc deselects; C copies the LaTeX (except while typing in a field). */
+    /**
+     * Keyboard: Esc disarms the frame tool, then deselects; Delete/Backspace
+     * removes the selection; arrows move the selected atom one grid square;
+     * Enter edits the selected edge, label or frame; F arms the frame tool;
+     * ⌘/Ctrl+Z undoes and ⌘/Ctrl+Shift+Z (or Ctrl+Y) redoes; C copies the
+     * LaTeX. Nothing fires while typing in a field or with a dialog open.
+     */
     useEffect(() => {
         const onKey = (e) => {
-            if (e.key === "Escape" && selectedSVG) setSelectedSVG(null);
-            const tag = e.target && e.target.tagName;
-            const typing = tag === "INPUT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable);
-            if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "c" || e.key === "C")) {
+            if (editingEdge || editingLabel || editingFrame || isTyping(e)) return;
+            const mod = e.metaKey || e.ctrlKey;
+            const key = e.key.toLowerCase();
+
+            if (mod && key === "z") {
+                e.preventDefault();
+                dispatch({ type: e.shiftKey ? "redo" : "undo" });
+                return;
+            }
+            if (mod && key === "y") {
+                e.preventDefault();
+                dispatch({ type: "redo" });
+                return;
+            }
+            if (mod || e.altKey) return;
+
+            if (e.key === "Escape" && tool) {
+                setTool(null);
+            } else if (e.key === "Escape" && selection) {
+                setSelection(null);
+            } else if ((e.key === "Delete" || e.key === "Backspace") && selection) {
+                e.preventDefault();
+                dispatch({ type: REMOVE[selection.kind], id: selection.id });
+                setSelection(null);
+            } else if (e.key === "Enter" && selection && selection.kind !== "atom") {
+                e.preventDefault();
+                if (selection.kind === "edge") setEditingEdge({ id: selection.id, isNew: false });
+                else if (selection.kind === "label") setEditingLabel({ id: selection.id });
+                else setEditingFrame({ id: selection.id });
+            } else if (key === "f") {
+                e.preventDefault();
+                setTool(t => (t ? null : "frame"));
+            } else if (e.key.startsWith("Arrow") && selectedAtom) {
+                e.preventDefault();
+                const atom = graph.atoms[selectedAtom];
+                const dx = { ArrowLeft: -GRID, ArrowRight: GRID }[e.key] || 0;
+                const dy = { ArrowUp: -GRID, ArrowDown: GRID }[e.key] || 0;
+                dispatch({ type: "moveAtom", id: atom.id, x: atom.x + dx, y: atom.y + dy });
+            } else if (key === "c") {
                 e.preventDefault();
                 handleCopy();
             }
         };
         document.addEventListener("keydown", onKey);
         return () => document.removeEventListener("keydown", onKey);
-    }, [selectedSVG, handleCopy]);
+    }, [selection, selectedAtom, graph, editingEdge, editingLabel, editingFrame, tool, handleCopy]);
+
+    const editedEdge = editingEdge && graph.edges[editingEdge.id];
+    const editedLabel = editingLabel && (editingLabel.isNew ? editingLabel : graph.labels[editingLabel.id]);
+    const editedFrame = editingFrame && graph.frames[editingFrame.id];
 
     return (
         <div className="editor">
             <Navbar
-                atomCount={SVGs.length}
+                atomCount={atomCount}
                 edgeCount={edgeCount}
-                zoomLevel={zoomLevel}
-                onZoomIn={handleZoomIn}
-                onZoomOut={handleZoomOut}
-                onSnapToGrid={handleSnapToGrid}
+                zoomLevel={view.zoom}
+                onZoomIn={() => zoomBy(1.1)}
+                onZoomOut={() => zoomBy(1 / 1.1)}
+                onSnapToGrid={() => dispatch({ type: "alignAll" })}
             />
-            <Sidebar
-                setDraggedId={setDraggedId}
-                setMovingSVG={setMovingSVG}
-                isDrawing={isDrawing}
-                onPlace={placeAtCentre}
-            />
+            <Sidebar onPlace={placeAtCentre} tool={tool} onTool={setTool} />
             <main className="stage">
                 <div className="stage__caption">
                     <span>Figure sheet · keys, nodes and handles are editing marks and don't print</span>
-                    <span>Origin at the centre · one grid square per unit</span>
+                    <span>Origin at the centre · square = 4 × 8 LaTeX units · drag sheet to pan</span>
                 </div>
                 <Canvas
-                    addSVG={addSVG}
-                    SVGs={SVGs}
-                    setSVGs={setSVGs}
-                    setMovingSVG={setMovingSVG}
-                    isDrawing={isDrawing}
-                    setIsDrawing={setIsDrawing}
-                    lines={lines}
-                    setLines={setLines}
-                    step={step}
-                    zoomLevel={zoomLevel}
-                    selectedSVG={selectedSVG}
-                    setSelectedSVG={setSelectedSVG}
-                    onDimensions={setSheetSize}
+                    graph={graph}
+                    dispatch={dispatch}
+                    selection={selection}
+                    onSelect={setSelection}
+                    view={view}
+                    setView={setView}
+                    onDropAtom={addAtomAt}
+                    onEditEdge={(id, isNew) => setEditingEdge({ id, isNew })}
+                    onEditMark={editMark}
+                    tool={tool}
+                    onFrameDrawn={() => setTool(null)}
                 />
             </main>
             <SheetPanel
                 entries={entries}
                 latex={latex}
-                selectedSVG={selectedSVG}
-                onSelect={setSelectedSVG}
+                selection={selection}
+                onSelect={setSelection}
                 copyState={copyState}
                 onCopy={handleCopy}
                 onClear={handleClear}
+            />
+            <LinePropertiesDialog
+                isOpen={!!editedEdge}
+                initial={editedEdge || undefined}
+                isNew={editingEdge ? editingEdge.isNew : true}
+                onClose={() => setEditingEdge(null)}
+                onSave={handleSaveEdge}
+            />
+            <LabelDialog
+                isOpen={!!editedLabel}
+                initial={editedLabel || undefined}
+                isNew={!!(editingLabel && editingLabel.isNew)}
+                onClose={() => setEditingLabel(null)}
+                onSave={handleSaveLabel}
+            />
+            <FrameDialog
+                isOpen={!!editedFrame}
+                initial={editedFrame || undefined}
+                onClose={() => setEditingFrame(null)}
+                onSave={handleSaveFrame}
             />
             <Outlet />
         </div>

@@ -33,17 +33,15 @@ const getConnectedNodeTypeForSVG = (line, SVG) => {
  */
 export const downwardTriangleLogic = (SVG, connectedLines) => {
     const connectedNodeTypes = new Set();
-    const lineCurvatures = {};
 
     connectedLines.forEach(line => {
         const nodeType = getConnectedNodeTypeForSVG(line, SVG);
         if (nodeType) {
             connectedNodeTypes.add(nodeType);
-            lineCurvatures[nodeType] = line.curvature; // Store curvature associated with node type
         }
     });
 
-    if (connectedNodeTypes.has(NODE_TYPES.BOTTOM) && lineCurvatures[NODE_TYPES.BOTTOM] === "straight") {
+    if (connectedNodeTypes.has(NODE_TYPES.BOTTOM)) {
         if (connectedNodeTypes.has(NODE_TYPES.TOP_LEFT) && connectedNodeTypes.has(NODE_TYPES.TOP_RIGHT)) {
             return 'downwardTriangleWithThreeLines';
         } else {
@@ -57,7 +55,6 @@ export const downwardTriangleLogic = (SVG, connectedLines) => {
 
     if (
         connectedNodeTypes.has(NODE_TYPES.TOP_MIDDLE) &&
-        lineCurvatures[NODE_TYPES.TOP_MIDDLE] === "straight" &&
         !connectedNodeTypes.has(NODE_TYPES.BOTTOM) &&
         !connectedNodeTypes.has(NODE_TYPES.TOP_LEFT) &&
         !connectedNodeTypes.has(NODE_TYPES.TOP_RIGHT)

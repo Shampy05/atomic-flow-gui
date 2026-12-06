@@ -35,33 +35,38 @@ export const getLineDetails = (line) => {
  * 
  * @returns {string} The labels of the line.
  */
-export const getLineLabels = (line) => {
-    // This function will extract labels from the line.
-    // If a label exists, it will return it; otherwise, it will return "{}".
-    const { leftText, rightText } = line;
+export const getLineLabels = (line) => `${labelArg(line.leftText)}${labelArg(line.rightText)}`;
 
-    // Format the left label. If it doesn't exist, return "{}"
-    const formattedLeftText = leftText ? leftText : "{}";
-
-    // Format the right label. If it doesn't exist, return "{}"
-    const formattedRightText = rightText ? rightText : "{}";
-
-    return `${formattedLeftText}${formattedRightText}`;
-}
+/**
+ * @function labelArg
+ * One label as a macro argument. A single letter or digit goes in bare, as in
+ * the manual (\\afwu ab); anything longer is braced, since TeX would otherwise
+ * read only its first token (\\bar a must be {\\bar a}). No text is {}.
+ *
+ * @param {string} [text]
+ *
+ * @returns {string}
+ */
+export const labelArg = (text) => {
+    const trimmed = (text || "").trim();
+    if (!trimmed) return "{}";
+    return /^[A-Za-z0-9]$/.test(trimmed) ? trimmed : `{${trimmed}}`;
+};
 
 /**
  * @function adjustLatexCommandForLineType
  * This function adjusts the LaTeX command for the line type. If the line type
- * is double, it will capitalize the first letter of the command.
- * 
- * @param {string} command - LaTeX command
+ * is double, it capitalises the letter after "af" (\afwu → \afWu,
+ * \afcdd → \afCdd), whether or not the command starts with a backslash.
+ *
+ * @param {string} command - LaTeX command, with or without leading backslash
  * @param {string} lineType - line type
- * 
+ *
  * @returns {string} The adjusted LaTeX command.
  */
 export const adjustLatexCommandForLineType = (command, lineType) => {
     if (lineType === 'double') {
-        return `${command.slice(0, 3)}${command.charAt(3).toUpperCase()}${command.slice(4)}`;
+        return command.replace(/^(\\*af)([a-z])/, (match, prefix, letter) => prefix + letter.toUpperCase());
     }
     return command;
 }
