@@ -55,79 +55,19 @@ function reverseTokens(tokensDark) {
 
 export const tokensLight = reverseTokens(tokensDark)
 
-export const themeSettings = (mode) => {
-    return {
-        palette:
-            // {
-            // mode: mode,
-            // ...(mode === "dark"
-            // ? {
-            //         primary: {
-            //             ...tokensDark.primary,
-            //             main: tokensDark.primary[500],
-            //             light: tokensDark.primary[500],
-            //         },
-            //         secondary: {
-            //             ...tokensDark.secondary,
-            //             main: tokensDark.secondary[500],
-            //         },
-            //         neutral: {
-            //             ...tokensDark.gray,
-            //             main: tokensDark.gray[500],
-            //         },
-            //         background: {
-            //             default: tokensDark.primary[800],
-            //             paper: tokensDark.primary[500],
-            //         },
-            //     }
-            // :
-                {
-                    primary: {
-                        ...tokensLight.primary,
-                        main: tokensDark.primary[100],
-                        light: tokensDark.primary[200],
-                    },
-                    secondary: {
-                        ...tokensLight.secondary,
-                        main: tokensDark.secondary[600],
-                        light: tokensDark.secondary[700],
-                    },
-                    neutral: {
-                        ...tokensLight.gray,
-                        main: tokensDark.gray[600],
-                    },
-                    background: {
-                        default: tokensDark.gray[0],
-                        alt: tokensDark.gray[100],
-                    },
-                },
-        typography: {
-            fontFamily: ["Inter", "sans-serif"].join(","),
-            fontSize: 12,
-            h1: {
-                fontFamily: ["Inter", "sans-serif"].join(","),
-                fontSize: 40
-            },
-            h2: {
-                fontFamily: ["Inter", "sans-serif"].join(","),
-                fontSize: 32
-            },
-            h3: {
-                fontFamily: ["Inter", "sans-serif"].join(","),
-                fontSize: 24
-            },
-            h4: {
-                fontFamily: ["Inter", "sans-serif"].join(","),
-                fontSize: 20
-            },
-            h5: {
-                fontFamily: ["Inter", "sans-serif"].join(","),
-                fontSize: 16
-            },
-            h6: {
-                fontFamily: ["Inter", "sans-serif"].join(","),
-                fontSize: 14
-            }
-        }
-    }
-}
+export const themeSettings = () => ({
+    palette: {
+        mode: "dark",
+        primary: { main: "#eceae2", contrastText: "#22302a" },
+        secondary: { main: "#f1d36a", contrastText: "#22302a" },
+        error: { main: "#eba3b4" },
+        background: { default: "#22302a", paper: "#2b3b34" },
+        text: { primary: "#eceae2", secondary: "rgba(236, 234, 226, 0.68)" },
+        divider: "rgba(236, 234, 226, 0.14)",
+    },
+    typography: {
+        fontFamily: ["Red Hat Text", "system-ui", "sans-serif"].join(","),
+        fontSize: 14,
+    },
+    shape: { borderRadius: 4 },
+})

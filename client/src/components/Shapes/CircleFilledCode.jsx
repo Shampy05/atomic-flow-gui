@@ -12,7 +12,7 @@ const CircleFilledCode = (props) => {
     const shapeObj = new Circle({
         cx: 25,
         cy: 25,
-        r: 20,
+        r: 9,
         fill: "black",
         stroke: "black",
         strokeWidth: 1,

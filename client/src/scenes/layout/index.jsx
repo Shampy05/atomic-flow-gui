@@ -1,11 +1,12 @@
-import React,{ useState, useEffect } from 'react';
-import { Box, useMediaQuery } from "@mui/material";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet } from "react-router-dom"
 import Navbar from "components/Navbar";
 import Sidebar from "components/Sidebar";
-import RightButtons from "../../components/RightButtons";
+import SheetPanel from "components/SheetPanel";
 import Canvas from "../canvas";
 import { v4 as uuidv4 } from "uuid";
+import { exportToLatex, latexEntries } from "../../latexExportLogic";
+import { ATOM_SIZE, moveLineEnds } from "../../utils/UseCanvasDragAndDrop";
 
 import {
     UpwardTriangle,
@@ -16,7 +17,6 @@ import {
     UpwardTriangleFilled,
     CircleFilled
 } from "../../components/Shapes";
-import ExportButton from "../../components/ExportButton";
 
 /**
  * SVGComponents is an object containing the SVG components.
@@ -44,102 +44,70 @@ const SVGNodes = {
     circleFilled: [{x: 0.5, y: 0.1}, {x: 0.5, y: 0.9}, {x: 0.5, y: 0.1}, {x: 0.5, y: 0.9}, {x: 0.5, y: 0.1}, {x: 0.5, y: 0.9}]
 }
 
+/** Grid spacing used for exported coordinates. */
+const EXPORT_STEP = 100;
+
 /**
- * Layout component. It is used to render the canvas, sidebar, and navbar. It is also used to
- * handle the zoom functionality of the canvas. 
- * 
+ * The editor: top bar, atom palette, figure sheet, and the panel holding the
+ * keyed index of placed atoms and the live LaTeX.
+ *
  * @returns {JSX.Element} Layout
  */
 const Layout = () => {
-    const [movingSVG, setMovingSVG] = useState(null);
-    const isNonMobile = useMediaQuery("(min-width: 600px)")
-    const [isSidebarOpen, setIsSidebarOpen] = useState(true)
+    const [, setMovingSVG] = useState(null);
     const [SVGs, setSVGs] = useState([]);
     const [lines, setLines] = useState([]);
-    const [draggedId, setDraggedId] = useState(null);
-    const [count, setCount] = useState(0);
+    const [, setDraggedId] = useState(null);
     const [isDrawing, setIsDrawing] = useState(false);
     const [zoomLevel, setZoomLevel] = useState(1);
+    const [selectedSVG, setSelectedSVG] = useState(null);
+    const [sheetSize, setSheetSize] = useState({ width: 0, height: 0 });
+    const [copiedLatex, setCopiedLatex] = useState(null);
+    const [copyError, setCopyError] = useState(false);
+    const copiedTimer = useRef(null);
+    const [justCopied, setJustCopied] = useState(false);
 
     const step = 100 * zoomLevel;
 
-    // const saveCanvasState = () => {
-    //     const canvasState = {
-    //         SVGs: SVGs,
-    //         lines: lines
-    //     };
-    //     console.warn("canvasState", canvasState);
-    //     window.localStorage.setItem('canvasState', JSON.stringify(canvasState));
-    //     console.warn("size of local storage", JSON.stringify(localStorage).length)
-    // };
+    const latex = useMemo(() => exportToLatex(SVGs, lines), [SVGs, lines]);
+    const entries = useMemo(() => latexEntries(SVGs, lines), [SVGs, lines]);
+    const edgeCount = lines.filter(line => line.endNode).length;
 
-    // const loadCanvasState = () => {
-    //     const savedCanvasState = localStorage.getItem('canvasState');
-    //     if (savedCanvasState) {
-    //         const parsedState = JSON.parse(savedCanvasState);
-    //         setSVGs(parsedState.SVGs || []);
-    //         setLines(parsedState.lines || []);
-    //     }
-    // };
-    
-    // useEffect(() => {
-    //     saveCanvasState();
-    // }, [SVGs, lines]);
-    
-    // useEffect(() => {
-    //     if (SVGs.length === 0 && lines.length === 0) {
-    //         loadCanvasState();
-    //     }
-    // }, []);
-    
-    
+    let copyState = "idle";
+    if (copyError) copyState = "error";
+    else if (copiedLatex !== null && copiedLatex !== latex) copyState = "stale";
+    else if (justCopied) copyState = "copied";
+
+    const handleZoomIn = () => setZoomLevel(prevZoom => prevZoom * 1.1);
+    const handleZoomOut = () => setZoomLevel(prevZoom => prevZoom * 0.9);
 
     /**
-     * Handle the snap to grid functionality of the canvas. This function is called when the
-     * user clicks the "Snap to Grid" button.
+     * Align to grid: move every atom so its centre sits on the nearest grid
+     * point, carrying the ends of its edges with it.
      */
     const handleSnapToGrid = () => {
-        console.log("Snap to Grid")
-    }
+        if (!sheetSize.width) return;
+        const cx = sheetSize.width / 2;
+        const cy = sheetSize.height / 2;
+        let nextLines = lines;
+        const nextSVGs = SVGs.map(svg => {
+            const midX = svg.position.x + svg.width / 2;
+            const midY = svg.position.y + svg.height / 2;
+            const snappedX = cx + Math.round((midX - cx) / EXPORT_STEP) * EXPORT_STEP;
+            const snappedY = cy + Math.round((midY - cy) / EXPORT_STEP) * EXPORT_STEP;
+            const position = { x: snappedX - svg.width / 2, y: snappedY - svg.height / 2 };
+            nextLines = moveLineEnds(nextLines, svg.id, position);
+            return { ...svg, position };
+        });
+        setSVGs(nextSVGs);
+        setLines(nextLines);
+    };
 
     /**
-     * Handle the zoom in functionality of the canvas. This function is called when the
-     * user clicks the "Zoom In" button.
-     */
-    const handleZoomIn = () => {
-        setZoomLevel(prevZoom => prevZoom * 1.1);
-    }
-
-    /**
-     * Handle the zoom out functionality of the canvas. This function is called when the
-     * user clicks the "Zoom Out" button.
-     */
-    const handleZoomOut = () => {
-        setZoomLevel(prevZoom => prevZoom * 0.9);
-    }
-
-    /**
-     * Handle the export to LaTeX functionality of the canvas. This function is called when the
-     * user clicks the "Export to LaTeX" button.
-     */
-    const onExportLatex = () => {
-        SVGs.forEach(svg => {
-            console.log("svg", svg);
-        })
-
-        lines.forEach(line => {
-            console.log(line);
-        })
-    }
-
-    /**
-     * Add an SVG to the canvas. This function is called when the user clicks on an SVG in the
-     * sidebar. 
-     * 
-     * @param {number} i - The index of the SVG in the SVGComponents array.
-     * @param {object} position - The position of the SVG on the canvas.
-     * 
-     * @returns {void}
+     * Add an atom to the sheet.
+     *
+     * @param {string} i - The shape type.
+     * @param {object} position - Its top-left position on the sheet.
      */
     const addSVG = (i, position) => {
         const newSVG = {
@@ -150,38 +118,95 @@ const Layout = () => {
             lines: [],
             nodes: SVGNodes[i].map(node => ({ ...node, id: uuidv4(), svgPosition: position })),
             gridCoordinates: { x: null, y: null },
-            width: 112,
-            height: 112,
+            width: ATOM_SIZE,
+            height: ATOM_SIZE,
         };
 
-        console.log("Layout.jsx -> newSVG: ", newSVG);
-
         setSVGs((SVGs) => [...SVGs, newSVG]);
-        setCount(count + 1);
+        return newSVG.id;
     };
-    
+
+    /**
+     * Place an atom without dragging: at the centre of the sheet, stepped
+     * along a diagonal so repeated placements don't stack exactly.
+     */
+    const placeAtCentre = (shapeType) => {
+        if (!sheetSize.width) return;
+        const offset = (SVGs.length % 6) * 24;
+        const id = addSVG(shapeType, {
+            x: sheetSize.width / 2 - ATOM_SIZE / 2 + offset,
+            y: sheetSize.height / 2 - ATOM_SIZE / 2 + offset,
+        });
+        setSelectedSVG(id);
+    };
+
+    const handleCopy = useCallback(async () => {
+        if (SVGs.length === 0 && lines.length === 0) return;
+        try {
+            await navigator.clipboard.writeText(latex);
+            setCopiedLatex(latex);
+            setCopyError(false);
+            setJustCopied(true);
+            clearTimeout(copiedTimer.current);
+            copiedTimer.current = setTimeout(() => setJustCopied(false), 2400);
+        } catch (err) {
+            setCopyError(true);
+        }
+    }, [latex, SVGs.length, lines.length]);
+
+    const handleClear = () => {
+        setSVGs([]);
+        setLines([]);
+        setSelectedSVG(null);
+        setCopiedLatex(null);
+        setCopyError(false);
+    };
+
+    useEffect(() => () => clearTimeout(copiedTimer.current), []);
+
+    // A new edit clears an earlier clipboard failure.
+    useEffect(() => { setCopyError(false); }, [latex]);
+
+    /** Esc deselects; C copies the LaTeX (except while typing in a field). */
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === "Escape" && selectedSVG) setSelectedSVG(null);
+            const tag = e.target && e.target.tagName;
+            const typing = tag === "INPUT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable);
+            if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "c" || e.key === "C")) {
+                e.preventDefault();
+                handleCopy();
+            }
+        };
+        document.addEventListener("keydown", onKey);
+        return () => document.removeEventListener("keydown", onKey);
+    }, [selectedSVG, handleCopy]);
 
     return (
-        <Box
-            display =
-                {isNonMobile
-                ? "flex"
-                : "block"}
-            width="100%"
-            height="100%"
-            position="relative"
-        >
-            <Box
-                position="absolute"
-                width="100%"
-                height="100%"
-                zIndex="0"
-            >
+        <div className="editor">
+            <Navbar
+                atomCount={SVGs.length}
+                edgeCount={edgeCount}
+                zoomLevel={zoomLevel}
+                onZoomIn={handleZoomIn}
+                onZoomOut={handleZoomOut}
+                onSnapToGrid={handleSnapToGrid}
+            />
+            <Sidebar
+                setDraggedId={setDraggedId}
+                setMovingSVG={setMovingSVG}
+                isDrawing={isDrawing}
+                onPlace={placeAtCentre}
+            />
+            <main className="stage">
+                <div className="stage__caption">
+                    <span>Figure sheet · keys, nodes and handles are editing marks and don't print</span>
+                    <span>Origin at the centre · one grid square per unit</span>
+                </div>
                 <Canvas
                     addSVG={addSVG}
                     SVGs={SVGs}
                     setSVGs={setSVGs}
-                    movingSVG={movingSVG}
                     setMovingSVG={setMovingSVG}
                     isDrawing={isDrawing}
                     setIsDrawing={setIsDrawing}
@@ -189,36 +214,22 @@ const Layout = () => {
                     setLines={setLines}
                     step={step}
                     zoomLevel={zoomLevel}
-                    style={{ cursor: isDrawing ? 'crosshair' : 'grab' }}
+                    selectedSVG={selectedSVG}
+                    setSelectedSVG={setSelectedSVG}
+                    onDimensions={setSheetSize}
                 />
-            </Box>
-            <Sidebar
-                drawerWidth="6rem"
-                isSidebarOpen={isSidebarOpen}
-                setIsSidebarOpen={setIsSidebarOpen}
-                setDraggedId={setDraggedId}
-                setMovingSVG={setMovingSVG}
-                isDrawing={isDrawing}
-                setIsDrawing={setIsDrawing}
+            </main>
+            <SheetPanel
+                entries={entries}
+                latex={latex}
+                selectedSVG={selectedSVG}
+                onSelect={setSelectedSVG}
+                copyState={copyState}
+                onCopy={handleCopy}
+                onClear={handleClear}
             />
-            <RightButtons
-                onSnapToGrid={handleSnapToGrid}
-                onZoomIn={handleZoomIn}
-                onZoomOut={handleZoomOut}
-            />
-            <ExportButton
-                onExportLatex={onExportLatex}
-                SVGs={SVGs}
-                lines={lines}
-            />
-            <Box>
-                <Navbar
-                    isSidebarOpen={isSidebarOpen}
-                    setIsSidebarOpen={setIsSidebarOpen}
-                />
-                <Outlet />
-            </Box>
-        </Box>
+            <Outlet />
+        </div>
     );
 }
 

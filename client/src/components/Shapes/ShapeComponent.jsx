@@ -9,6 +9,8 @@ import {useDrag} from "react-dnd";
  * 
  * @param {object} props
  * @param {object} props.SVG - The SVG object to render.
+ * @param {string} props.keyLabel - The key letter tying this atom to its index entry.
+ * @param {boolean} props.receded - Whether another atom's selection pushes this one back.
  * @param {function} props.select - Function to select the SVG.
  * @param {boolean} props.selected - Whether the SVG is selected.
  * @param {number} props.step - Grid step size.
@@ -28,7 +30,7 @@ import {useDrag} from "react-dnd";
  * 
  * @returns {JSX.Element} ShapeComponent
  */
-const ShapeComponent = ({ SVG, select, selected, step, isLineDrawn, setIsLineDrawn, setIsDrawing, setStartPosition, setLines, lines, allNodes, setSVGs, setAllNodes, isDrawing, setIsLineDialogOpen, gridPosition, canvasDimensions }) => {
+const ShapeComponent = ({ SVG, keyLabel, receded, select, selected, step, isLineDrawn, setIsLineDrawn, setIsDrawing, setStartPosition, setLines, lines, allNodes, setSVGs, setAllNodes, isDrawing, setIsLineDialogOpen, gridPosition, canvasDimensions }) => {
     const [isNodeClicked, setIsNodeClicked] = useState(false);
     const [currentGridPosition, setCurrentGridPosition] = useState(SVG.gridCoordinates)
 
@@ -100,11 +102,10 @@ const ShapeComponent = ({ SVG, select, selected, step, isLineDrawn, setIsLineDra
                 preview(node);
             }}
             onClick={handleClick}
+            className={`placed${selected ? " placed--selected" : ""}${receded ? " placed--receded" : ""}`}
+            data-key={keyLabel}
             style={{
-                    opacity:
-                        isDragging
-                            ? 0
-                            : 1,
+                    opacity: isDragging ? 0 : (receded ? 0.32 : 1),
                     position: "absolute",
                     left: SVG.position.x,
                     top: SVG.position.y,
@@ -113,6 +114,8 @@ const ShapeComponent = ({ SVG, select, selected, step, isLineDrawn, setIsLineDra
                     pointerEvents: ( isDrawing ) ? "none" : "auto",
                 }}
         >
+            {selected && <span className="placed__mark" />}
+            <span className="placed__key" aria-hidden="true">{keyLabel}</span>
             <SVG.component
                 selected={selected || isDragging}
                 setIsDrawing={setIsDrawing}

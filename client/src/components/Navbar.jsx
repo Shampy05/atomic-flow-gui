@@ -1,45 +1,79 @@
-import React from "react";
-import {
-    Menu as MenuIcon,
-    SettingsOutlined,
-    HelpOutlineOutlined,
-} from "@mui/icons-material";
-import { AppBar, IconButton, Box } from "@mui/material";
+import React, { useEffect, useRef, useState } from "react";
+import { IconGrid, IconKeyboard, IconMinus, IconPlus, Wordmark } from "./Glyphs";
 
 /**
- * Navbar component containing the menu, settings, and help buttons.
- * 
+ * Top bar of the editor: product name, a summary of the sheet, grid alignment,
+ * zoom, and the keyboard shortcut reference.
+ *
  * @param {object} props
- * @param {boolean} props.isSidebarOpen - Whether the sidebar is open
- * @param {function} props.setIsSidebarOpen - Function to set whether the sidebar is open
- * 
+ * @param {number} props.atomCount - number of atoms on the sheet
+ * @param {number} props.edgeCount - number of edges on the sheet
+ * @param {number} props.zoomLevel - current zoom factor (1 = 100%)
+ * @param {function} props.onZoomIn
+ * @param {function} props.onZoomOut
+ * @param {function} props.onSnapToGrid - aligns every placed atom to the nearest grid point
+ *
  * @returns {JSX.Element} Navbar
  */
-const Navbar = ({ isSidebarOpen, setIsSidebarOpen }) => {
-    return (
-        <AppBar
-            sx={{
-                display: "flex",
-                boxShadow: "none",
-                width: "100%",
-                height: "fit-content",
-            }}
-        >
-            <Box display="flex" justifyContent="space-between">
-                <IconButton onClick={() => setIsSidebarOpen(!isSidebarOpen)} value={isSidebarOpen}>
-                    <MenuIcon />
-                </IconButton>
+const Navbar = ({ atomCount, edgeCount, zoomLevel, onZoomIn, onZoomOut, onSnapToGrid }) => {
+    const [shortcutsOpen, setShortcutsOpen] = useState(false);
+    const shortcutsRef = useRef(null);
 
-                <Box>
-                    <IconButton>
-                        <HelpOutlineOutlined sx={{ fontSize: "25px" }} />
-                    </IconButton>
-                    <IconButton>
-                        <SettingsOutlined sx={{ fontSize: "25px" }} />
-                    </IconButton>
-                </Box>
-            </Box>
-        </AppBar>
+    useEffect(() => {
+        if (!shortcutsOpen) return undefined;
+        const onPointer = (e) => {
+            if (shortcutsRef.current && !shortcutsRef.current.contains(e.target)) setShortcutsOpen(false);
+        };
+        const onKey = (e) => {
+            if (e.key === "Escape") setShortcutsOpen(false);
+        };
+        document.addEventListener("mousedown", onPointer);
+        document.addEventListener("keydown", onKey);
+        return () => {
+            document.removeEventListener("mousedown", onPointer);
+            document.removeEventListener("keydown", onKey);
+        };
+    }, [shortcutsOpen]);
+
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const summary = atomCount === 0 && edgeCount === 0
+        ? "Empty sheet"
+        : `${plural(atomCount, "atom", "atoms")} · ${plural(edgeCount, "edge", "edges")}`;
+
+    return (
+        <header className="topbar">
+            <span className="wordmark"><Wordmark />Atomic Builder</span>
+            <span className="topbar__summary" aria-live="polite">{summary}</span>
+            <span className="topbar__spacer" />
+            <div className="topbar__group">
+                <button type="button" className="btn" onClick={onSnapToGrid} disabled={atomCount === 0}
+                    title="Move every atom to the nearest grid point">
+                    <IconGrid />Align to grid
+                </button>
+            </div>
+            <div className="topbar__group" role="group" aria-label="Zoom">
+                <button type="button" className="btn btn--icon" onClick={onZoomOut} aria-label="Zoom out"><IconMinus /></button>
+                <span className="btn zoom-readout" aria-live="polite">{Math.round(zoomLevel * 100)}%</span>
+                <button type="button" className="btn btn--icon" onClick={onZoomIn} aria-label="Zoom in"><IconPlus /></button>
+            </div>
+            <div className="shortcuts" ref={shortcutsRef}>
+                <button type="button" className="btn" aria-expanded={shortcutsOpen} aria-controls="shortcuts-panel"
+                    onClick={() => setShortcutsOpen(open => !open)}>
+                    <IconKeyboard />Shortcuts
+                </button>
+                {shortcutsOpen && (
+                    <div className="shortcuts__panel" id="shortcuts-panel" role="dialog" aria-label="Keyboard shortcuts">
+                        <h2>Shortcuts</h2>
+                        <dl>
+                            <dt><kbd>Enter</kbd></dt><dd>Add the focused atom to the centre of the sheet</dd>
+                            <dt><kbd>Delete</kbd> <kbd>⌫</kbd></dt><dd>Remove the selected atom and its edges</dd>
+                            <dt><kbd>Esc</kbd></dt><dd>Deselect</dd>
+                            <dt><kbd>C</kbd></dt><dd>Copy the LaTeX</dd>
+                        </dl>
+                    </div>
+                )}
+            </div>
+        </header>
     );
 };
 

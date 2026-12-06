@@ -12,10 +12,11 @@ import * as d3 from "d3";
  * @param {Function} props.setIsLineDialogOpen - Function to set the isLineDialogOpen state
  * @param {Function} props.setLines - Function to set the lines state
  * @param {Object} props.canvasDimensions - Object containing the width and height of the canvas
+ * @param {String|null} props.selectedSVG - ID of the selected atom; edges not touching it recede
  * 
  * @returns {React.Component}
  */
-export const Line = ({ lines, isLineDialogOpen, setIsLineDialogOpen, setLines, canvasDimensions}) => {
+export const Line = ({ lines, isLineDialogOpen, setIsLineDialogOpen, setLines, canvasDimensions, selectedSVG}) => {
     const svgRef = useRef(null);
     const [controlPoints, setControlPoints] = useState({});
 
@@ -318,18 +319,25 @@ export const Line = ({ lines, isLineDialogOpen, setIsLineDialogOpen, setLines, c
                     line.curvature = "curved";
                 }
                 line.gridCoordinates = calculateLineGridCoordinates(line, canvasDimensions);
-                console.warn("line.gridCoordinates", line.gridCoordinates)
+                const touchesSelection = !selectedSVG ||
+                    (line.startNode && line.startNode.svgId === selectedSVG) ||
+                    (line.endNode && line.endNode.svgId === selectedSVG);
                 return (
                     <LineFragment
-                        key={index}
+                        key={line.id || index}
                         line={line}
                         controlPoints={controlPoints}
-                        isLineDialogOpen={isLineDialogOpen}
-                        setIsLineDialogOpen={setIsLineDialogOpen}
-                        handleSave={handleSave}
+                        receded={!touchesSelection}
                     />
                 )
             })}
+            <foreignObject width="0" height="0">
+                <LinePropertiesDialog
+                    isOpen={isLineDialogOpen}
+                    onClose={() => setIsLineDialogOpen(false)}
+                    onSave={handleSave}
+                />
+            </foreignObject>
         </svg>
     );
 };
@@ -347,7 +355,7 @@ export const Line = ({ lines, isLineDialogOpen, setIsLineDialogOpen, setLines, c
  * 
  * @returns {React.Component}
  */
-const LineFragment = ({ line, controlPoints, isLineDialogOpen, setIsLineDialogOpen, handleSave }) => {
+const LineFragment = ({ line, controlPoints, receded }) => {
     let control = controlPoints[line.id];
     if (!control) {
         control = calculateControlPoint(line.start, line.end);
@@ -360,49 +368,16 @@ const LineFragment = ({ line, controlPoints, isLineDialogOpen, setIsLineDialogOp
     const doubleLineOffset = calculateDoubleLineOffset(line.start, line.end, 5);
 
     return (
-        <React.Fragment>
-            <circle
-                cx={control.x}
-                cy={control.y}
-                r={5}
-                fill="red"
-                cursor="pointer"
-                data-id={line.id}
-                data-type="control"
-            />
-            <circle
-                cx={handle1.x || control.x + 40}
-                cy={handle1.y || control.y + 40}
-                r={3}
-                fill="pink"
-                cursor="pointer"
-                data-id={line.id}
-                data-type="handle1"
-            />
-            <circle
-                cx={handle2.x || control.x - 40}
-                cy={handle2.y || control.y - 40}
-                r={3}
-                fill="green"
-                cursor="pointer"
-                data-id={line.id}
-                data-type="handle2"
-            />
+        <g className={receded ? "edge edge--receded" : "edge"}>
+            <line className="edge-guide" x1={control.x} y1={control.y} x2={handle1.x} y2={handle1.y} />
+            <line className="edge-guide" x1={control.x} y1={control.y} x2={handle2.x} y2={handle2.y} />
 
-            <line x1={control.x} y1={control.y} x2={handle1.x} y2={handle1.y} stroke="grey" />
-            <line x1={control.x} y1={control.y} x2={handle2.x} y2={handle2.y} stroke="grey" />
-
-            <text x={midpoint.x - offsetX} y={midpoint.y + offsetY} fontFamily="Arial" fontSize="14" fill="black">
+            <text className="edge-label" x={midpoint.x - offsetX} y={midpoint.y + offsetY}>
                 {line.leftText}
             </text>
-            <text x={midpoint.x + offsetX} y={midpoint.y - offsetY} fontFamily="Arial" fontSize="14" fill="black">
+            <text className="edge-label" x={midpoint.x + offsetX} y={midpoint.y - offsetY}>
                 {line.rightText}
             </text>
-            <LinePropertiesDialog
-                isOpen={isLineDialogOpen}
-                onClose={() => setIsLineDialogOpen(false)}
-                onSave={handleSave}
-            />
             {line.type === 'single' ? (
                 <path
                     id={`path-${line.id}`}
@@ -429,7 +404,33 @@ const LineFragment = ({ line, controlPoints, isLineDialogOpen, setIsLineDialogOp
                     />
                 </>
             )}
-        </React.Fragment>
+            <circle
+                className="edge-handle edge-handle--control"
+                cx={control.x}
+                cy={control.y}
+                r={5}
+                data-id={line.id}
+                data-type="control"
+            >
+                <title>Drag to bend the edge</title>
+            </circle>
+            <circle
+                className="edge-handle"
+                cx={handle1.x || control.x + 40}
+                cy={handle1.y || control.y + 40}
+                r={4}
+                data-id={line.id}
+                data-type="handle1"
+            />
+            <circle
+                className="edge-handle"
+                cx={handle2.x || control.x - 40}
+                cy={handle2.y || control.y - 40}
+                r={4}
+                data-id={line.id}
+                data-type="handle2"
+            />
+        </g>
     );
 }
 

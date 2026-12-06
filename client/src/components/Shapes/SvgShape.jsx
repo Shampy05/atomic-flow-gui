@@ -71,9 +71,13 @@ const SVGShape = (props) => {
         const scaleX = svgRect.width / 50;
         const scaleY = svgRect.height / 50;
 
+        // Edges live in the sheet's coordinate space, so measure from the sheet.
+        const sheet = event.target.closest(".sheet");
+        const origin = sheet ? sheet.getBoundingClientRect() : { left: 0, top: 0 };
+
         return {
-            x: point[0] * scaleX + svgRect.left,
-            y: point[1] * scaleY + svgRect.top
+            x: point[0] * scaleX + svgRect.left - origin.left,
+            y: point[1] * scaleY + svgRect.top - origin.top
         };
     }
 
@@ -114,7 +118,6 @@ const SVGShape = (props) => {
                 y: Math.round(-translatedY / step)
             }
         };
-        console.warn("newLine", newLine);
         setLines((prev) => [...prev, newLine]);
         setIsDrawing(true);
         setStartPosition(adjustedPoint);
@@ -186,9 +189,8 @@ const SVGShape = (props) => {
     useEffect(() => {
         const svgElement = d3.select(ref.current);
         svgElement.selectAll("*").remove();
-        const element = shapeObj.draw(svgElement);
+        shapeObj.draw(svgElement);
         if (!isSidebar) drawNode(svgElement);
-        if (selected) element.attr('stroke', '#A584A5').attr('stroke-width', 2);
         return () => svgElement.selectAll("*").remove();
     }, [selected]);
 

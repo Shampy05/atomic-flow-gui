@@ -1,56 +1,51 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo } from 'react';
 
 /**
- * Grid component for rendering the grid on the canvas. This component is used by the
- * Canvas component. It is used to render the grid on the canvas.
- * 
+ * The sheet's coordinate grid. Lines fall every `step` pixels from the
+ * centre of the sheet, which is the origin of the exported coordinates; the
+ * two axes are drawn slightly stronger and numbered.
+ *
  * @param {object} props
  * @param {number} props.width
  * @param {number} props.height
  * @param {number} props.zoomLevel
  * @param {number} props.step
- * 
+ * @param {boolean} props.showLabels - number the axes (hidden under the empty-state card)
+ *
  * @returns {JSX.Element} Grid
  */
-const Grid = ({ width, height, zoomLevel, step }) => {
-    /**
-     * This is the grid that is rendered on the canvas. It is a 2D array of SVG elements that
-     * are rendered on the canvas. The grid is rendered using the useMemo hook, which is used
-     * to avoid unnecessary re-renders.
-     * 
-     * @returns {JSX.Element[]} grid
-     */
+const Grid = ({ width, height, zoomLevel, step, showLabels = true }) => {
     const grid = useMemo(() => {
         const elements = [];
+        if (!width || !height) return elements;
 
-        const halfWidthSteps = width / 2 / step;
-        const halfHeightSteps = height / 2 / step;
+        const cx = width / 2;
+        const cy = height / 2;
 
-        for (let i = 0; i < width; i += step) {
-            elements.push(<line x1={i} y1={0} x2={i} y2={height} stroke="#ddd" key={`v${i}`} />);
-            const xLabel = Math.round((i / step) - halfWidthSteps);
-            if (xLabel !== 0) {
-                elements.push(<text className="noselect" x={i + 5} y={height / 2} dy="1.5em" fontSize="10" fill="#aaa" key={`vx${i}`}>{xLabel}</text>);
+        for (let k = Math.ceil(-cx / step); cx + k * step <= width; k++) {
+            const x = Math.round(cx + k * step) + 0.5;
+            elements.push(<line x1={x} y1={0} x2={x} y2={height} className={k === 0 ? "axis" : undefined} key={`v${k}`} />);
+            if (k !== 0 && showLabels) {
+                elements.push(<text className="noselect" x={x + 4} y={cy + 14} key={`vx${k}`}>{k}</text>);
             }
         }
 
-        for (let i = 0; i < height; i += step) {
-            elements.push(<line x1={0} y1={i} x2={width} y2={i} stroke="#ddd" key={`h${i}`} />);
-            const yLabel = Math.round(halfHeightSteps - (i / step));
-            if (yLabel !== 0) {
-                elements.push(<text className="noselect" x={width / 2} y={i - 5} dx="1em" fontSize="10" fill="#aaa" key={`hy${i}`}>{yLabel}</text>);
+        for (let k = Math.ceil(-cy / step); cy + k * step <= height; k++) {
+            const y = Math.round(cy + k * step) + 0.5;
+            elements.push(<line x1={0} y1={y} x2={width} y2={y} className={k === 0 ? "axis" : undefined} key={`h${k}`} />);
+            if (k !== 0 && showLabels) {
+                elements.push(<text className="noselect" x={cx + 4} y={y - 4} key={`hy${k}`}>{-k}</text>);
             }
         }
 
         return elements;
-    }, [width, height, zoomLevel]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [width, height, zoomLevel, step, showLabels]);
 
     return (
-        <div>
-            <svg width={width} height={height}>
-                {grid}
-            </svg>
-        </div>
+        <svg className="sheet-grid" width={width} height={height} aria-hidden="true" style={{ position: "absolute", inset: 0 }}>
+            {grid}
+        </svg>
     );
 }
 

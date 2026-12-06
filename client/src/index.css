@@ -1,4 +1,45 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@400;500&family=Red+Hat+Text:ital,wght@0,400;0,500;0,700;1,400&family=STIX+Two+Text:ital@1&display=swap");
+
+/*
+ * Seminar Board tokens. The shell is slate and chalk; colour appears only as
+ * state (yellow chalk: selection, focus, stale; pink chalk: destructive) and
+ * as the four LaTeX edge inks on the white figure sheet.
+ */
+:root {
+    --slate: #22302a;
+    --slate-raised: #2b3b34;
+    --slate-sunk: #1b2622;
+    --chalk: #eceae2;
+    --chalk-soft: rgba(236, 234, 226, 0.68);
+    --chalk-faint: rgba(236, 234, 226, 0.16);
+    --chalk-hair: rgba(236, 234, 226, 0.14);
+    --chalk-yellow: #f1d36a;
+    --chalk-pink: #eba3b4;
+
+    --sheet: #ffffff;
+    --ink: #141414;
+    --sheet-grid: #e8eae6;
+    --sheet-axis: #8b918c;
+    --sheet-mark: #22302a;
+
+    --font-ui: "Red Hat Text", system-ui, sans-serif;
+    --font-code: "Red Hat Mono", ui-monospace, monospace;
+    --font-math: "STIX Two Text", "Times New Roman", serif;
+
+    --step-xs: 12px;
+    --step-s: 13px;
+    --step-m: 14px;
+    --step-l: 17px;
+
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --radius: 4px;
+
+    color-scheme: dark;
+}
+
+* {
+    box-sizing: border-box;
+}
 
 html,
 body,
@@ -6,6 +47,59 @@ body,
 .app {
     height: 100%;
     width: 100%;
-    font-family: "Inter", sans-serif;
+    margin: 0;
 }
 
+body {
+    background: var(--slate);
+    color: var(--chalk);
+    font-family: var(--font-ui);
+    font-size: var(--step-m);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+    background: var(--chalk-yellow);
+    color: var(--slate);
+}
+
+:focus-visible {
+    outline: 2px solid var(--chalk-yellow);
+    outline-offset: 2px;
+}
+
+* {
+    scrollbar-width: thin;
+    scrollbar-color: var(--chalk-faint) transparent;
+}
+
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--chalk-faint);
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+code,
+pre,
+.mono {
+    font-family: var(--font-code);
+    font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+    }
+}
